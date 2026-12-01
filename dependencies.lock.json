@@ -42,6 +42,10 @@
       {
         "path": "patches/ps3recomp/tj-trophy-menu.patch",
         "sha256": "c1c06ed783f9e9bf915b3b2845ee8bc68bac6af7021e4833ebc7089a16614d18"
+      },
+      {
+        "path": "patches/ps3recomp/lajungla-language.patch",
+        "sha256": "d5dfb9c2d5cff5c3b5ed6fc7541c576a4d783607dc53d5df0bf46c6795dba7fe"
       }
     ]
   },
