@@ -132,7 +132,15 @@ if (-not $py) {
     $py = "$env:LOCALAPPDATA\Programs\Python\Python311\python.exe"
     if (-not (Test-Path $py)) { Fail 'Python 3.11 nao foi instalado' }
 }
-if (-not (Test-Path "$env:ProgramFiles\CMake\bin\cmake.exe")) { Winget-Install 'Kitware.CMake' @() }
+# Recent winget releases of CMake are a portable zip under WinGet\Packages,
+# not an MSI under Program Files: accept either.
+function Find-CMake {
+    $c = "$env:ProgramFiles\CMake\bin\cmake.exe"
+    if (Test-Path $c) { return $c }
+    return Find-WingetExe 'Kitware.CMake*' 'cmake.exe'
+}
+$cmake = Find-CMake
+if (-not $cmake) { Winget-Install 'Kitware.CMake' @(); $cmake = Find-CMake }
 if (-not (Test-Path "$env:ProgramFiles\LLVM\bin\clang-cl.exe")) { Winget-Install 'LLVM.LLVM' @() }
 $ninja = Find-WingetExe 'Ninja-build.Ninja*' 'ninja.exe'
 if (-not $ninja) { Winget-Install 'Ninja-build.Ninja' @(); $ninja = Find-WingetExe 'Ninja-build.Ninja*' 'ninja.exe' }
@@ -150,10 +158,10 @@ if (-not $vs) {
 }
 $ffmpeg = Find-WingetExe 'Gyan.FFmpeg*' 'ffmpeg.exe'
 if (-not $ffmpeg) { Winget-Install 'Gyan.FFmpeg' @(); $ffmpeg = Find-WingetExe 'Gyan.FFmpeg*' 'ffmpeg.exe' }
-foreach ($t in @("$env:ProgramFiles\CMake\bin\cmake.exe", "$env:ProgramFiles\LLVM\bin\clang-cl.exe", $ninja, $ffmpeg)) {
+foreach ($t in @($cmake, "$env:ProgramFiles\LLVM\bin\clang-cl.exe", $ninja, $ffmpeg)) {
     if (-not $t -or -not (Test-Path $t)) { Fail "ferramenta faltando: $t" }
 }
-$env:PATH = "$(Split-Path $ninja);$env:ProgramFiles\CMake\bin;$env:ProgramFiles\LLVM\bin;" +
+$env:PATH = "$(Split-Path $ninja);$(Split-Path $cmake);$env:ProgramFiles\LLVM\bin;" +
             "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer;$env:PATH"
 # MSVC headers/libs for clang-cl
 cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
