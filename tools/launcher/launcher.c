@@ -41,7 +41,8 @@
 
 #define MAXP 1024
 
-enum { ID_RES_720 = 101, ID_RES_2K, ID_WINDOWED, ID_FULLSCREEN, ID_SKIP, ID_PLAY, ID_QUIT, ID_PROMPTS, ID_INSTALL, ID_INSTALL_STATUS, ID_LANGUAGE, ID_DESKTOP, ID_STEAM, ID_TROPHIES };
+enum { ID_RES_720 = 101, ID_RES_2K, ID_WINDOWED, ID_FULLSCREEN, ID_SKIP, ID_PLAY, ID_QUIT, ID_PROMPTS, ID_INSTALL, ID_INSTALL_STATUS, ID_LANGUAGE, ID_DESKTOP, ID_STEAM, ID_TROPHIES,
+       ID_RES_GROUP, ID_SCREEN_GROUP, ID_PROMPTS_LABEL, ID_LANGUAGE_LABEL };
 
 typedef struct {
     int two_k;       /* 0: 1280x720, 1: 2560x1440 */
@@ -91,6 +92,45 @@ static const wchar_t* language_labels[] = { L"Español", L"English", L"Français
 static int language_setting_index(const wchar_t* value) {
     for (int i = 0; i < 4; ++i) if (_wcsicmp(value, language_values[i]) == 0) return i;
     return 0;
+}
+
+/* Launcher text in the selected game language: es, en, fr, pt. */
+enum { T_RES, T_RES_720, T_RES_2K, T_SCREEN, T_WINDOW, T_FULL, T_PROMPTS, T_LANGUAGE, T_INSTALL,
+       T_SHORTCUT, T_STEAM, T_TROPHIES, T_SKIP, T_PLAY, T_QUIT, T_INSTALLING, T_INSTALL_FAILED,
+       T_INSTALL_OK, T_INSTALL_FAILED_LOG, T_COUNT };
+static const wchar_t* launcher_text[T_COUNT][4] = {
+    { L"Resolución", L"Resolution", L"Résolution", L"Resolução" },
+    { L"1280 x 720  (original de PS3, más ligera)", L"1280 x 720  (PS3 original, lighter)",
+      L"1280 x 720  (PS3 d'origine, plus léger)", L"1280 x 720  (original do PS3, mais leve)" },
+    { L"2560 x 1440  (2K, más nítida)", L"2560 x 1440  (2K, sharper)",
+      L"2560 x 1440  (2K, plus net)", L"2560 x 1440  (2K, mais nítido)" },
+    { L"Pantalla", L"Display", L"Affichage", L"Tela" },
+    { L"Ventana", L"Window", L"Fenêtre", L"Janela" },
+    { L"Pantalla completa", L"Full screen", L"Plein écran", L"Tela cheia" },
+    { L"Símbolos de controles", L"Button prompts", L"Symboles des boutons", L"Símbolos de controles" },
+    { L"Idioma del juego", L"Game language", L"Langue du jeu", L"Idioma do jogo" },
+    { L"Añadir juego o DLC (.pkg)…", L"Add game or DLC (.pkg)…", L"Ajouter jeu ou DLC (.pkg)…", L"Adicionar jogo ou DLC (.pkg)…" },
+    { L"Crear acceso directo", L"Create desktop shortcut", L"Créer un raccourci", L"Criar atalho" },
+    { L"Añadir a Steam…", L"Add to Steam…", L"Ajouter à Steam…", L"Adicionar ao Steam…" },
+    { L"Trofeos", L"Trophies", L"Trophées", L"Troféus" },
+    { L"No volver a preguntar (mantén Shift al abrir para cambiar)",
+      L"Don't ask again (hold Shift when opening to change)",
+      L"Ne plus demander (maintenez Maj à l'ouverture pour changer)",
+      L"Não perguntar de novo (segure Shift ao abrir para mudar)" },
+    { L"Jugar", L"Play", L"Jouer", L"Jogar" },
+    { L"Salir", L"Quit", L"Quitter", L"Sair" },
+    { L"Instalando... ver content-setup.log", L"Installing... see content-setup.log",
+      L"Installation... voir content-setup.log", L"Instalando... veja content-setup.log" },
+    { L"Falló: ver content-setup.log", L"Failed: see content-setup.log",
+      L"Échec : voir content-setup.log", L"Falhou: veja content-setup.log" },
+    { L"Contenido instalado correctamente.", L"Content installed successfully.",
+      L"Contenu installé avec succès.", L"Conteúdo instalado com sucesso." },
+    { L"La instalación falló. Consulta el log para los detalles.", L"Installation failed. See the log for details.",
+      L"L'installation a échoué. Consultez le journal.", L"A instalação falhou. Consulte o log para os detalhes." },
+};
+static const wchar_t* tr(int id) {
+    const int language = g_settings.language >= 0 && g_settings.language < 4 ? g_settings.language : 0;
+    return id >= 0 && id < T_COUNT ? launcher_text[id][language] : L"";
 }
 
 static int prompt_setting_index(const wchar_t* value) {
@@ -222,7 +262,7 @@ static void start_content_install(HWND hwnd) {
     g_install_process = process.hProcess;
     EnableWindow(GetDlgItem(hwnd, ID_PLAY), FALSE);
     EnableWindow(GetDlgItem(hwnd, ID_INSTALL), FALSE);
-    SetDlgItemTextW(hwnd, ID_INSTALL_STATUS, L"Instalando... veja content-setup.log");
+    SetDlgItemTextW(hwnd, ID_INSTALL_STATUS, tr(T_INSTALLING));
     SetTimer(hwnd, 1, 250, NULL);
 }
 
@@ -315,43 +355,54 @@ static HWND add(HWND parent, const wchar_t* cls, const wchar_t* text, DWORD styl
     return c;
 }
 
+static void relabel_settings(HWND hwnd) {
+    static const int ids[][2] = {
+        { ID_RES_GROUP, T_RES }, { ID_RES_720, T_RES_720 }, { ID_RES_2K, T_RES_2K },
+        { ID_SCREEN_GROUP, T_SCREEN }, { ID_WINDOWED, T_WINDOW }, { ID_FULLSCREEN, T_FULL },
+        { ID_PROMPTS_LABEL, T_PROMPTS }, { ID_LANGUAGE_LABEL, T_LANGUAGE }, { ID_INSTALL, T_INSTALL },
+        { ID_DESKTOP, T_SHORTCUT }, { ID_STEAM, T_STEAM }, { ID_TROPHIES, T_TROPHIES },
+        { ID_SKIP, T_SKIP }, { ID_PLAY, T_PLAY }, { ID_QUIT, T_QUIT },
+    };
+    for (size_t i = 0; i < sizeof ids / sizeof ids[0]; i++) SetDlgItemTextW(hwnd, ids[i][0], tr(ids[i][1]));
+}
+
 static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_CREATE: {
-        add(hwnd, L"BUTTON", L"Resolução", BS_GROUPBOX, 12, 8, 316, 78, 0);
-        add(hwnd, L"BUTTON", L"1280 x 720  (original do PS3, mais leve)",
+        add(hwnd, L"BUTTON", tr(T_RES), BS_GROUPBOX, 12, 8, 316, 78, ID_RES_GROUP);
+        add(hwnd, L"BUTTON", tr(T_RES_720),
             BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 24, 30, 296, 22, ID_RES_720);
-        add(hwnd, L"BUTTON", L"2560 x 1440  (2K, mais nítido)",
+        add(hwnd, L"BUTTON", tr(T_RES_2K),
             BS_AUTORADIOBUTTON, 24, 56, 296, 22, ID_RES_2K);
-        add(hwnd, L"BUTTON", L"Tela", BS_GROUPBOX, 12, 94, 316, 78, 0);
-        add(hwnd, L"BUTTON", L"Janela",
+        add(hwnd, L"BUTTON", tr(T_SCREEN), BS_GROUPBOX, 12, 94, 316, 78, ID_SCREEN_GROUP);
+        add(hwnd, L"BUTTON", tr(T_WINDOW),
             BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 24, 116, 296, 22, ID_WINDOWED);
-        add(hwnd, L"BUTTON", L"Tela cheia",
+        add(hwnd, L"BUTTON", tr(T_FULL),
             BS_AUTORADIOBUTTON, 24, 142, 296, 22, ID_FULLSCREEN);
-        add(hwnd, L"STATIC", L"Símbolos de controles", 0, 14, 180, 312, 20, 0);
+        add(hwnd, L"STATIC", tr(T_PROMPTS), 0, 14, 180, 312, 20, ID_PROMPTS_LABEL);
         HWND prompts = add(hwnd, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP,
                            14, 202, 312, 160, ID_PROMPTS);
         for (int i = 0; i < 5; ++i) SendMessageW(prompts, CB_ADDSTRING, 0, (LPARAM)prompt_labels[i]);
         SendMessageW(prompts, CB_SETCURSEL, g_settings.prompts, 0);
-        add(hwnd, L"STATIC", L"Idioma del juego", 0, 14, 235, 312, 20, 0);
+        add(hwnd, L"STATIC", tr(T_LANGUAGE), 0, 14, 235, 312, 20, ID_LANGUAGE_LABEL);
         HWND language = add(hwnd, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP,
                             14, 257, 312, 140, ID_LANGUAGE);
         for (int i = 0; i < 4; ++i) SendMessageW(language, CB_ADDSTRING, 0, (LPARAM)language_labels[i]);
         SendMessageW(language, CB_SETCURSEL, g_settings.language, 0);
-        add(hwnd, L"BUTTON", L"Añadir juego o DLC (.pkg)…", BS_PUSHBUTTON | WS_TABSTOP,
+        add(hwnd, L"BUTTON", tr(T_INSTALL), BS_PUSHBUTTON | WS_TABSTOP,
             14, 294, 312, 30, ID_INSTALL);
         add(hwnd, L"STATIC", L"", 0, 14, 327, 312, 20, ID_INSTALL_STATUS);
-        add(hwnd, L"BUTTON", L"Crear acceso directo", BS_PUSHBUTTON | WS_TABSTOP,
+        add(hwnd, L"BUTTON", tr(T_SHORTCUT), BS_PUSHBUTTON | WS_TABSTOP,
             14, 351, 312, 30, ID_DESKTOP);
-        add(hwnd, L"BUTTON", L"Añadir a Steam…", BS_PUSHBUTTON | WS_TABSTOP,
+        add(hwnd, L"BUTTON", tr(T_STEAM), BS_PUSHBUTTON | WS_TABSTOP,
             14, 387, 312, 30, ID_STEAM);
-        add(hwnd, L"BUTTON", L"Trofeos", BS_PUSHBUTTON | WS_TABSTOP,
+        add(hwnd, L"BUTTON", tr(T_TROPHIES), BS_PUSHBUTTON | WS_TABSTOP,
             14, 424, 312, 30, ID_TROPHIES);
-        add(hwnd, L"BUTTON", L"Não perguntar de novo (segure Shift ao abrir para mudar)",
+        add(hwnd, L"BUTTON", tr(T_SKIP),
             BS_AUTOCHECKBOX | WS_GROUP | WS_TABSTOP, 14, 463, 316, 22, ID_SKIP);
-        add(hwnd, L"BUTTON", L"Jogar", BS_DEFPUSHBUTTON | WS_GROUP | WS_TABSTOP,
+        add(hwnd, L"BUTTON", tr(T_PLAY), BS_DEFPUSHBUTTON | WS_GROUP | WS_TABSTOP,
             146, 497, 88, 30, ID_PLAY);
-        add(hwnd, L"BUTTON", L"Sair", BS_PUSHBUTTON | WS_TABSTOP, 240, 497, 88, 30, ID_QUIT);
+        add(hwnd, L"BUTTON", tr(T_QUIT), BS_PUSHBUTTON | WS_TABSTOP, 240, 497, 88, 30, ID_QUIT);
         CheckRadioButton(hwnd, ID_RES_720, ID_RES_2K, g_settings.two_k ? ID_RES_2K : ID_RES_720);
         CheckRadioButton(hwnd, ID_WINDOWED, ID_FULLSCREEN,
                          g_settings.fullscreen ? ID_FULLSCREEN : ID_WINDOWED);
@@ -367,8 +418,8 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             KillTimer(hwnd, 1);
             EnableWindow(GetDlgItem(hwnd, ID_PLAY), TRUE);
             EnableWindow(GetDlgItem(hwnd, ID_INSTALL), TRUE);
-            SetDlgItemTextW(hwnd, ID_INSTALL_STATUS, code ? L"Falhou: veja content-setup.log" : L"Conteúdo instalado com sucesso.");
-            if (code) fail(L"A instalação falhou. Consulte o log para os detalhes.", g_install_log);
+            SetDlgItemTextW(hwnd, ID_INSTALL_STATUS, code ? tr(T_INSTALL_FAILED) : tr(T_INSTALL_OK));
+            if (code) fail(tr(T_INSTALL_FAILED_LOG), g_install_log);
         }
         return 0;
     case WM_COMMAND:
@@ -378,6 +429,7 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (LOWORD(wp) == ID_LANGUAGE && HIWORD(wp) == CBN_SELCHANGE) {
             LRESULT selected=SendDlgItemMessageW(hwnd,ID_LANGUAGE,CB_GETCURSEL,0,0);
             g_settings.language=selected>=0&&selected<4?(int)selected:0;
+            relabel_settings(hwnd);
             save_settings();return 0;
         }
         if (LOWORD(wp) == ID_INSTALL) { start_content_install(hwnd); return 0; }
@@ -647,7 +699,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
     swprintf(cmd, MAXP + 4, L"\"%ls\"", exe);
     STARTUPINFOW si = {0}; si.cb = sizeof si;
     PROCESS_INFORMATION pi;
-    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, engine, &si, &pi))
+    /* stdout/stderr already go to the logs folder (TJ_STDOUT_FILE/TJ_STDERR_FILE): no console window. */
+    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, engine, &si, &pi))
         return fail(L"Não consegui iniciar o jogo:", exe);
     WaitForSingleObject(pi.hProcess, INFINITE);
     DWORD code = 0;
