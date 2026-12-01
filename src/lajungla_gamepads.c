@@ -102,6 +102,9 @@ static int lj_sdl_init(void) {
     /* SDL_HINT_OVERRIDE=2: positional binding is a game invariant, not a label preference. */
     if(!pSDL_SetHintWithPriority("SDL_GAMECONTROLLER_USE_BUTTON_LABELS","0",2)) goto fail;
     pSDL_SetHintWithPriority("SDL_JOYSTICK_HIDAPI","1",1);
+    /* XInput-class pads (8BitDo Ultimate 2C in X mode, Xbox) go through SDL's
+     * polled XInput driver; RawInput needs a message pump this game never runs. */
+    pSDL_SetHintWithPriority("SDL_JOYSTICK_RAWINPUT","0",1);
     pSDL_SetHintWithPriority("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS","1",1);
     if(pSDL_InitSubSystem(0x2000u)!=0) goto fail; /* SDL_INIT_GAMECONTROLLER */
     s_owns_init=1;
