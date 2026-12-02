@@ -761,9 +761,9 @@ static void tj_cellSailCompleteStoppedPlayback(uint32_t player_ea,
     /* The real graphics-adapter path marks the loading fade complete after
      * it consumes the final decoded frame. This bridge needs the same guest
      * completion state once no further frames can arrive. The USA ELF's fixed
-     * TOC owns the fade singleton pointer at +0x1328. */
+     * TOC owns the fade singleton pointer at +0x1310 (v1.01; +0x1328 in v1.00). */
     constexpr uint32_t tj_toc_ea = 0x00359208u;
-    const uint32_t fade_ea = vm_read32(tj_toc_ea + 0x1328u);
+    const uint32_t fade_ea = vm_read32(tj_toc_ea + 0x1310u);
     if (fade_ea) {
         const uint8_t old_done = vm_read8(fade_ea + 0x2Cu);
         vm_write8(fade_ea + 0x2Cu, 1);
@@ -799,7 +799,7 @@ static int64_t tj_sys_ppu_thread_join(ppu_context* ctx)
      * 001EFC5C return hook, so their movies otherwise wait forever after EOS.
      * Observe successful completion of the real join; unrelated joins and
      * failed waits must not release the movie/loader completion latch. */
-    const bool scene_loader_join = ctx->lr == 0x001F0EBCu;
+    const bool scene_loader_join = ctx->lr == 0x001F04D8u;
     const int64_t result = sys_ppu_thread_join(ctx);
     if (result == CELL_OK && scene_loader_join)
         tj_cellSailCompleteNoMediaAfterLoad();

@@ -986,7 +986,7 @@ static void tj_survival_stall_snapshot_tick()
             "manager=0x%08X completion_ea=0x%08X\n",
             flips, (unsigned long long)unchanged_ms, manager_ea, completion_ea);
     cellGcm_user_interrupt_snapshot(stderr);
-    cellSpurs_jobchain_snapshot(stderr, 0x005F7600u);
+    cellSpurs_jobchain_snapshot(stderr, 0x005F7580u);
     spu_taskset_signal_snapshot(stderr);
     if (completion_ea) {
         spu_completion_atomic_history_snapshot(stderr, completion_ea);

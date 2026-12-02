@@ -344,7 +344,11 @@ static void resolve_all_imports(uint32_t toc) {
     // =====================================================================
     // sys_io / cellPad — Input (16 functions)
     // =====================================================================
-    for (uint32_t slot = 0x342898; slot <= 0x342910; slot += 8) {
+    // v1.01: the import table is 8 bytes shorter than v1.00 (two cellGcmSys
+    // imports were dropped), so everything after it sits 8 bytes lower. The
+    // upper bound moves with it; left at 0x342910 this loop would also
+    // overwrite the descriptor of func_000102E4, which v1.00 never touched.
+    for (uint32_t slot = 0x342898; slot <= 0x342908; slot += 8) {
         resolve_import(slot, HLE_STUB_RETURN_OK, toc);
     }
 
@@ -375,7 +379,7 @@ static void resolve_all_imports(uint32_t toc) {
     // with lwz at consecutive word offsets (0x2818, 0x281C, 0x2820, ...), and
     // resolve_import writes 32 bits. Stepping by 8 skipped every odd word --
     // half the imports, including __sys_init_tls at 0x342834.
-    for (uint32_t slot = 0x3423E0; slot <= 0x342910; slot += 4) {
+    for (uint32_t slot = 0x3423E0; slot <= 0x342908; slot += 4) {   // v1.01 bound, see above
         uint32_t current = 0;
         memcpy(&current, vm_base + slot, 4);
         current = ps3_bswap32(current);

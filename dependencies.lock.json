@@ -29,11 +29,11 @@
       },
       {
         "path": "patches/ps3recomp/lajungla-trophies.patch",
-        "sha256": "f80b8672e7dd4d0a302d12586002b8dea1422a34d5098830b5e53d2f92b3e775"
+        "sha256": "d74c4727849a50ddb42996507fe1073ebf5a6387f83d07d9d47c2961496ab347"
       },
       {
         "path": "patches/ps3recomp/tj-savedata-atomic.patch",
-        "sha256": "a27a5abd7817c9e008ff8dbaeed63921f1dca111c14d37b279a9df5971af3189"
+        "sha256": "c076d89d3e61c790e4cbfb46988e04bdcc5e4f30c462d4ad74e1125952513ed6"
       },
       {
         "path": "patches/ps3recomp/tj-trophy-popup.patch",
@@ -46,10 +46,14 @@
       {
         "path": "patches/ps3recomp/lajungla-language.patch",
         "sha256": "d5dfb9c2d5cff5c3b5ed6fc7541c576a4d783607dc53d5df0bf46c6795dba7fe"
+      },
+      {
+        "path": "patches/ps3recomp/tj-101-addresses.patch",
+        "sha256": "fe2b5b2f946400060705811c1984a8ed5658c93c7231b728b7dbb75260166369"
       }
     ]
   },
-  "input_elf_sha256": "6d253f6429485b43b816fd6884611377626ee95db5dd9200ea58395c93a0812d",
+  "input_elf_sha256": "0929cfa2730b75200553bbb9b352d182e96ff87f2488479c71159bdf3dd6ff16",
   "recompachievements": {
     "repository": "https://github.com/elripalda/RecompAchievements",
     "commit": "faf094acdf1efb57d8db7c8187b4b47aa1501805",

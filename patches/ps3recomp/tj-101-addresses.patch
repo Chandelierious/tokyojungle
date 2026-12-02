@@ -1,0 +1,136 @@
+diff --git a/libs/spurs/cellSpurs.c b/libs/spurs/cellSpurs.c
+index c7d5941b..fc458207 100644
+--- a/libs/spurs/cellSpurs.c
++++ b/libs/spurs/cellSpurs.c
+@@ -1543,7 +1543,7 @@ s32 _cellSpursTaskAttributeInitialize(CellSpursTaskAttribute* attr, u32 revision
+      * the PPU spun on its completion word.  Restrict the corrected handoff to
+      * the two title-owned embedded task ELFs so older title paths keep their
+      * existing attribute interpretation. */
+-    if ((u32)eaElf == 0x002C9A00u || (u32)eaElf == 0x002C7000u)
++    if ((u32)eaElf == 0x002C8F00u || (u32)eaElf == 0x002C6500u)
+         argument_ea = sizeContext;
+     vm_write32(attr_ea + TATTR_LS_PATTERN_EA, ls_pattern_ea);
+     vm_write32(attr_ea + TATTR_ARGUMENT_EA, argument_ea);
+@@ -3002,7 +3002,7 @@ static void tj_jobchain_trace(const char* phase, u32 jc_ea, u32 entry_ea,
+                               u32 command_ea, u32 descriptor_ea,
+                               uint64_t fingerprint, const char* decision)
+ {
+-    const int target = fingerprint == UINT64_C(0x463CEB5F46CA2F82);
++    const int target = fingerprint == UINT64_C(0xB3A92792A279C7F3);
+     if (!tj_jobchain_trace_matches(jc_ea) ||
+         !tj_jobchain_trace_take(strcmp(phase, "TERMINAL") == 0)) {
+         return;
+diff --git a/libs/video/cellGcmSys.c b/libs/video/cellGcmSys.c
+index 2a6373f9..693a2296 100644
+--- a/libs/video/cellGcmSys.c
++++ b/libs/video/cellGcmSys.c
+@@ -290,7 +290,7 @@ static void flip_status_store(u32 value)
+  * at the end of each TJ-HLE-PERF window (same 2 s window, main PPU thread).
+  * flip_poll times the guest's own GetFlipStatus loop: first WAITING poll to
+  * the next non-WAITING poll on the same thread (Tokyo Jungle func_001F31D4:
+- * GetFlipStatus + sys_timer_usleep(100) at lr 0x001F3200).
++ * GetFlipStatus + sys_timer_usleep(100) at lr 0x001F27DC).
+  * -----------------------------------------------------------------------*/
+ enum { GCM_WAIT_CH_FLIP, GCM_WAIT_CH_FIFO, GCM_WAIT_CHANNELS };
+ enum { GCM_WAIT_SITE_SETWAITFLIP, GCM_WAIT_SITE_RECYCLE, GCM_WAIT_SITE_WINDOW,
+@@ -1832,7 +1832,7 @@ static void tj_flip_gov_trace_vblank(void)
+     if (enabled < 0) enabled = getenv("TJ_FLIP_GOV_TRACE") != NULL;
+     if (!enabled) return;
+     const u32 tick = (u32)s_vblank_count;
+-    const u32 mode = vm_read32(0x00C0410Cu);
++    const u32 mode = vm_read32(0x00C0408Cu);
+     const u32 put = vm_read32(GCM_CONTROL_GUEST_ADDR);
+     const u32 get = vm_read32(GCM_CONTROL_GUEST_ADDR + 4);
+     if (last_tick && tick - last_tick > 1) folded += tick - last_tick - 1;
+@@ -1857,7 +1857,7 @@ static void tj_flip_gov_trace_vblank(void)
+ }
+ 
+ /* TJ_FORCE_FLIP60=1 (measurement only): clear the game's own
+- * "CheckFlipMode30" debug toggle (byte 0x3B439C) so its governor never drops
++ * "CheckFlipMode30" debug toggle (byte 0x3B42DC) so its governor never drops
+  * to 30 FPS, showing what frame rate the port reaches when it always tries 60. */
+ static void tj_force_flip60_vblank(void)
+ {
+@@ -1866,7 +1866,7 @@ static void tj_force_flip60_vblank(void)
+         enabled = getenv("TJ_FORCE_FLIP60") != NULL;
+         if (enabled) fprintf(stderr, "[tj-flipgov] forcing 60 FPS mode (test)\n");
+     }
+-    if (enabled && vm_read8(0x003B439Cu) != 0) vm_write8(0x003B439Cu, 0);
++    if (enabled && vm_read8(0x003B42DCu) != 0) vm_write8(0x003B42DCu, 0);
+ }
+ 
+ /* TJ_FLIP_PROMOTE=1: let Tokyo Jungle's own governor return to 60 FPS.
+@@ -1888,7 +1888,7 @@ static void tj_flip_promote_vblank(void)
+         if (enabled) fprintf(stderr, "[tj-flipgov] 60 FPS return signal on\n");
+     }
+     if (!enabled) return;
+-    /* The game's own tuning value "Flip30ModeLimitNum" (u32 at 0x3B43A0,
++    /* The game's own tuning value "Flip30ModeLimitNum" (u32 at 0x3B42E0,
+      * default 2): drop to 30 FPS once that many of the last 9 frames missed
+      * a vblank. 2 trips on any brief hitch; TJ_FLIP30_LIMIT overrides it. */
+     {
+@@ -1899,10 +1899,10 @@ static void tj_flip_promote_vblank(void)
+             if (limit < 0 || limit > 9) limit = 0;
+             if (limit) fprintf(stderr, "[tj-flipgov] Flip30ModeLimitNum=%d\n", limit);
+         }
+-        if (limit && vm_read32(0x003B43A0u) != (u32)limit)
+-            vm_write32(0x003B43A0u, (u32)limit);
++        if (limit && vm_read32(0x003B42E0u) != (u32)limit)
++            vm_write32(0x003B42E0u, (u32)limit);
+     }
+-    if (vm_read32(0x00C0410Cu) != 2) return;
++    if (vm_read32(0x00C0408Cu) != 2) return;
+     if (vm_read32(GCM_CONTROL_GUEST_ADDR) != vm_read32(GCM_CONTROL_GUEST_ADDR + 4))
+         return;                        /* the title's handler counts this one */
+     LARGE_INTEGER now;
+@@ -1910,7 +1910,7 @@ static void tj_flip_promote_vblank(void)
+     const unsigned long long poll = atomic_load_explicit(&s_tj_flip_wait_poll_qpc,
+                                                          memory_order_relaxed);
+     if (poll && (unsigned long long)now.QuadPart - poll < (unsigned long long)(freq / 500))
+-        vm_write32(0x00C0411Cu, vm_read32(0x00C0411Cu) + 1);   /* within 2 ms */
++        vm_write32(0x00C0409Cu, vm_read32(0x00C0409Cu) + 1);   /* within 2 ms */
+ #endif
+ }
+ 
+diff --git a/runtime/ppu/ppu_hle.cpp b/runtime/ppu/ppu_hle.cpp
+index 082f43ef..5beb1fad 100644
+--- a/runtime/ppu/ppu_hle.cpp
++++ b/runtime/ppu/ppu_hle.cpp
+@@ -314,7 +314,7 @@ struct tj_pad_input_snapshot {
+ static bool tj_pad_read_input_snapshot(ppu_context* ctx, tj_pad_input_snapshot* out)
+ {
+     if (!ctx || !out || !vm_base ||
+-        (ctx->lr != 0x001F7248 && ctx->lr != 0x001F7620 && ctx->lr != 0x001F7640))
++        (ctx->lr != 0x001F6824 && ctx->lr != 0x001F6BFC && ctx->lr != 0x001F6C1C))
+         return false;
+     const uint32_t object = (uint32_t)ctx->gpr[30];
+     const uint32_t data_ea = (uint32_t)ctx->gpr[4];
+@@ -593,7 +593,7 @@ extern "C" void ps3_hle_call(uint32_t nid, ppu_context* ctx)
+     static int s_boot_state = -1;
+     if (s_boot_state < 0) s_boot_state = getenv("TJ_BOOT_STATE") ? 1 : 0;
+     if (nid == 0x189A74DAu && s_boot_state) {
+-        const uint32_t holder = vm_read32(0x0035A8B0u);
++        const uint32_t holder = vm_read32(0x0035A88Cu);
+         const uint32_t manager = holder ? vm_read32(holder) : 0;
+         const uint32_t vtable = manager ? vm_read32(manager) : 0;
+         const uint32_t init_opd = vtable ? vm_read32(vtable + 8) : 0;
+diff --git a/runtime/syscalls/sys_timer.c b/runtime/syscalls/sys_timer.c
+index 772b4c0e..7546f32c 100644
+--- a/runtime/syscalls/sys_timer.c
++++ b/runtime/syscalls/sys_timer.c
+@@ -116,13 +116,13 @@ static void trace_tj_loading_wait(ppu_context* ctx, uint64_t usec)
+ #endif
+     if (enabled < 0)
+         enabled = getenv("TJ_LOADING_WAIT_TRACE") ? 1 : 0;
+-    if (!enabled || usec != 100 || (uint32_t)ctx->lr != 0x00213A2C)
++    if (!enabled || usec != 100 || (uint32_t)ctx->lr != 0x00212EC8)
+         return;
+ 
+     const uint32_t task = (uint32_t)ctx->gpr[31];
+     const uint32_t pending = task ? vm_read32(task + 0x198) : 0;
+     const uint64_t completed_at = task ? vm_read64(task + 0x1A0) : 0;
+-    const uint32_t clock = vm_read32((uint32_t)ctx->gpr[2] + 0x1860);
++    const uint32_t clock = vm_read32((uint32_t)ctx->gpr[2] + 0x1850);
+     const uint64_t current = clock ? vm_read64(clock + 0x18) : 0;
+     const uint32_t sgx_state = clock ? vm_read32(clock + 0x4) : 0;
+     const uint32_t output_blocked = clock ? vm_read32(clock + 0x1F0) : 0;

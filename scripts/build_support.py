@@ -37,6 +37,8 @@ def checkout_state(path):
     others = run(['git', '-C', path, 'ls-files', '--others', '--exclude-standard', '-z'], capture=True)
     untracked = {}
     for name in filter(None, others.split('\0')):
+        if name == '.tj-patched':
+            continue  # tj_build_all.ps1's own stamp, not a change to the runtime
         untracked[name] = run(['git', '-C', path, 'hash-object', '--path=' + name, '--', name], capture=True).strip()
     return diff, untracked
 

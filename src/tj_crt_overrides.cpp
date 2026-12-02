@@ -72,7 +72,7 @@ void tj_depth_mask_emit_trace(ppu_context* ctx, uint32_t header_ea,
         "[TJ-DEPTH-EMIT] phase=%ld tid=%u lr=%08X header=%08X value=%08X context=%08X\n",
         phase, ctx->thread_id, caller, header_ea, value, (uint32_t)ctx->gpr[31]);
     static thread_local bool owner_logged = false;
-    if (phase == 2 && caller == 0x0019AD2Cu && !owner_logged) {
+    if (phase == 2 && caller == 0x00199EF4u && !owner_logged) {
         owner_logged = true;
         uint32_t sp = (uint32_t)ctx->gpr[1];
         fprintf(stderr, "[TJ-DEPTH-OWNER] header=%08X", header_ea);
@@ -505,17 +505,17 @@ void tj_title_menu_state_trace(ppu_context* ctx, uint32_t menu_ea,
     static const bool trace_state = getenv("TJ_TITLE_STATE") != nullptr;
     static const bool title_gate = getenv("TJ_TITLE_GATE") != nullptr;
     if (trace_state && ctx && ctx->thread_id != 1 &&
-        (uint32_t)ctx->lr == 0x001F10E8u) {
+        (uint32_t)ctx->lr == 0x001F06E4u) {
         static thread_local unsigned rejected_actor_hits = 0;
         if (rejected_actor_hits++ < 2)
             fprintf(stderr, "[TJ-TITLE-ACTOR] ignored tid=%llu menu=%08X result=%08X\n",
                     (unsigned long long)ctx->thread_id, menu_ea, result);
     }
     if ((!trace_state && !title_gate) || !ctx || ctx->thread_id != 1 ||
-        (uint32_t)ctx->lr != 0x001F10E8u) return;
+        (uint32_t)ctx->lr != 0x001F06E4u) return;
 
     const uint32_t toc = (uint32_t)ctx->gpr[2];
-    if (!toc || !menu_ea || menu_ea != vm_read32(toc + 0x135C)) return;
+    if (!toc || !menu_ea || menu_ea != vm_read32(toc + 0x1344)) return;
 
     struct snapshot {
         uint32_t result;
@@ -635,7 +635,7 @@ void tj_title_ready_input_poll(ppu_context* ctx, uint32_t menu_ea,
     }
 
     const uint32_t toc = (uint32_t)ctx->gpr[2];
-    if (!toc || menu_ea != vm_read32(toc + 0x135C) ||
+    if (!toc || menu_ea != vm_read32(toc + 0x1344) ||
         tj_title_gate_current_scene_ea == 0 ||
         tj_title_gate_current_scene_ea != tj_title_gate_evidence_scene_ea ||
         tj_title_gate_idle_menu_ea != menu_ea ||
@@ -749,12 +749,12 @@ void tj_main_menu_ready_input_poll(ppu_context* ctx, uint32_t menu_ea,
     }
 
     const uint32_t toc = (uint32_t)ctx->gpr[2];
-    const uint32_t confirm_map_ea = toc ? vm_read32(toc + 0x8CC) : 0;
+    const uint32_t confirm_map_ea = toc ? vm_read32(toc + 0x8A0) : 0;
     const int32_t confirm_offset = confirm_map_ea ?
         (int32_t)vm_read32(confirm_map_ea) : 0;
     const uint32_t confirm_input_ea =
         input_ea + (uint32_t)confirm_offset;
-    if (!toc || !confirm_map_ea || menu_ea != vm_read32(toc + 0x135C) ||
+    if (!toc || !confirm_map_ea || menu_ea != vm_read32(toc + 0x1344) ||
         tj_title_gate_current_scene_ea == 0 ||
         tj_title_gate_current_scene_ea != tj_title_gate_evidence_scene_ea ||
         tj_title_gate_title_ready_menu_ea != menu_ea ||
@@ -906,7 +906,7 @@ void tj_geometry_producer_trace(ppu_context* ctx, uint32_t site)
                 model, palette, source, bones, vm_read8(model + 0x180));
             fprintf(stderr, " mode18c=%u flags190=%08X guest_pass=%d",
                 vm_read32(model + 0x18C), vm_read32(model + 0x190),
-                ctx->lr == 0x00089704 ? (int)ctx->gpr[21] : -1);
+                ctx->lr == 0x00089598 ? (int)ctx->gpr[21] : -1);
             if (phase == 2 && bones > 0 && bones <= 256) {
                 const char* dir = getenv("TJ_GEOMETRY_STAGE_TRACE");
                 const uint32_t size = bones * 48;
@@ -989,10 +989,10 @@ void tj_survival_scene_state_trace(ppu_context* ctx, uint32_t scene_ea,
     } now = {};
 
     const uint32_t toc = (uint32_t)ctx->gpr[2];
-    const uint32_t p1308 = vm_read32(toc + 0x1308);
-    const uint32_t p1324 = vm_read32(toc + 0x1324);
-    const uint32_t p1328 = vm_read32(toc + 0x1328);
-    const uint32_t p1378 = vm_read32(toc + 0x1378);
+    const uint32_t p1308 = vm_read32(toc + 0x12F0);
+    const uint32_t p1324 = vm_read32(toc + 0x130C);
+    const uint32_t p1328 = vm_read32(toc + 0x1310);
+    const uint32_t p1378 = vm_read32(toc + 0x1360);
 
     now.mode = vm_read32(scene_ea + 0x490);
     now.prior_mode = vm_read32(scene_ea + 0x494);
