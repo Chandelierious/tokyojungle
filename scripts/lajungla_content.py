@@ -42,7 +42,7 @@ def safe_name(name):
             or any(not p or p in ('.', '..') or p.endswith((' ', '.'))
                    or any(ord(c) < 32 or c in '<>:"|?*' for c in p)
                    or p.split('.')[0].upper() in reserved for p in parts)):
-        raise PackageError(f'Ruta de paquete inválida: {name!r}')
+        raise PackageError(f'Invalid package path: {name!r}')
     return name
 
 
@@ -75,22 +75,22 @@ class Package:
         with self.path.open('rb') as stream:
             header = stream.read(0xc0)
         if len(header) != 0xc0:
-            raise PackageError('Cabecera PKG truncada')
+            raise PackageError('Truncated PKG header')
         magic, revision, kind = struct.unpack_from('>IHH', header)
         if (magic, revision, kind) != (0x7f504b47, 0x8000, 1):
-            raise PackageError('Se necesita un PKG retail de PS3')
+            raise PackageError('A retail PS3 PKG is required')
         count = struct.unpack_from('>I', header, 20)[0]
         total, self.data_offset, self.data_size = struct.unpack_from('>QQQ', header, 24)
         if (total != actual or self.data_offset < 0xc0
                 or self.data_offset > total or self.data_size > total-self.data_offset
                 or count > 1_000_000 or count*32 > self.data_size):
-            raise PackageError('Tamaño o tabla PKG inválidos; comprueba el archivo completo')
+            raise PackageError('Invalid PKG size or table; check that the file is complete')
         try:
             self.content_id = header[0x30:0x60].split(b'\0')[0].decode('ascii')
         except UnicodeError as exc:
-            raise PackageError('Content ID inválido') from exc
+            raise PackageError('Invalid Content ID') from exc
         if not re.fullmatch(r'[A-Z]{2}\d{4}-NPUA80523_\d{2}-[A-Z0-9_]{16}', self.content_id):
-            raise PackageError(f'Paquete incompatible con {TITLE_ID}: {self.content_id!r}')
+            raise PackageError(f'Package is not for {TITLE_ID}: {self.content_id!r}')
         self.iv = int.from_bytes(header[0x70:0x80], 'big')
         table = self._read(0, count*32)
         self.entries = []
@@ -98,25 +98,25 @@ class Package:
         for i in range(count):
             no, ns, offset, size, flags, _ = struct.unpack_from('>IIQQII', table, i*32)
             if ns > 4096 or not ns:
-                raise PackageError('Nombre PKG demasiado largo o vacío')
+                raise PackageError('PKG entry name is empty or too long')
             try:
                 name = self._read(no, ns).rstrip(b'\0').decode('utf-8')
             except UnicodeError as exc:
-                raise PackageError('Nombre PKG no es UTF-8') from exc
+                raise PackageError('PKG entry name is not UTF-8') from exc
             safe_name(name)
             folded = name.casefold()
             if folded in seen:
-                raise PackageError(f'Entrada duplicada: {name}')
+                raise PackageError(f'Duplicate entry: {name}')
             seen.add(folded)
             self._bounds(offset, size)
             kind = flags & 255
             if kind not in (1, 2, 3, 4, 0x12):
-                raise PackageError(f'Tipo de entrada desconocido: {kind}')
+                raise PackageError(f'Unknown entry type: {kind}')
             self.entries.append(Entry(name, offset, size, kind in (4, 0x12)))
         files = {e.name.casefold() for e in self.entries if not e.directory}
         for e in self.entries:
             if any(str(p).casefold() in files for p in PurePosixPath(e.name).parents if str(p) != '.'):
-                raise PackageError(f'Un archivo ocupa una carpeta: {e.name}')
+                raise PackageError(f'A file is in the way of a folder: {e.name}')
         # A game update carries the base game's Content ID and its own
         # EBOOT.BIN; PARAM.SFO tells the two apart (APP_VER 01.01 over VERSION
         # 01.00). It is stored beside the base package, never in its place.
@@ -135,7 +135,7 @@ class Package:
 
     def _bounds(self, offset, size):
         if offset < 0 or size < 0 or offset > self.data_size or size > self.data_size-offset:
-            raise PackageError('Entrada fuera de los datos PKG')
+            raise PackageError('Entry lies outside the PKG data')
 
     def _read(self, offset, size):
         self._bounds(offset, size)
@@ -144,7 +144,7 @@ class Package:
             stream.seek(self.data_offset + offset-skip)
             raw = stream.read(size+skip)
         if len(raw) != size+skip:
-            raise PackageError('Datos PKG truncados')
+            raise PackageError('Truncated PKG data')
         cipher = AES.new(RETAIL_KEY, AES.MODE_CTR, nonce=b'',
                          initial_value=self.iv + offset//16)
         return cipher.decrypt(raw)[skip:]
@@ -171,11 +171,11 @@ def install_package(path, root, progress=None):
                 for file in manifest['files']:
                     relative = safe_name(file['path'])
                     if sha256_file(final/'content'/relative) != file['sha256']:
-                        raise PackageError('Instalación existente dañada; conserva una copia antes de repararla')
+                        raise PackageError('The existing installation is damaged; keep a copy before repairing it')
                 return final
         except (OSError, KeyError, json.JSONDecodeError) as exc:
-            raise PackageError('Manifiesto existente inválido') from exc
-        raise PackageError('Ya existe otro paquete con ese Content ID; no se reemplazó')
+            raise PackageError('Invalid existing manifest') from exc
+        raise PackageError('A different package with that Content ID is already installed; it was not replaced')
     root.mkdir(parents=True, exist_ok=True)
     stage = Path(tempfile.mkdtemp(prefix='.install-', dir=root))
     total = sum(e.size for e in pkg.entries if not e.directory)
@@ -203,7 +203,7 @@ def install_package(path, root, progress=None):
                         progress(done, total)
             manifest['files'].append({'path': e.name, 'size': e.size, 'sha256': checksum.hexdigest()})
         if sha256_file(path) != digest:
-            raise PackageError('El paquete cambió durante la instalación; vuelve a intentarlo cuando termine de copiarse')
+            raise PackageError('The package changed during installation; try again once it has finished copying')
         (stage/'manifest.json').write_text(json.dumps(manifest, indent=2)+'\n', encoding='utf-8')
         packages.mkdir(exist_ok=True)
         os.rename(stage, final)
@@ -214,7 +214,7 @@ def install_package(path, root, progress=None):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Instala archivos propios de LaJungla sin mezclar partidas')
+    parser = argparse.ArgumentParser(description='Install your own Tokyo Jungle packages without touching saves')
     parser.add_argument('package', type=Path)
     parser.add_argument('--root', type=Path, default=Path('game'))
     parser.add_argument('--inspect', action='store_true')

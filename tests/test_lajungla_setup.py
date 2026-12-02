@@ -137,7 +137,7 @@ def test_other_valid_ppu_elf_version_keeps_previous_mount(inputs, monkeypatch):
     old_marker.unlink()  # Force preparation through the decoder again.
     other_version = ELF + b'different game revision'
     monkeypatch.setattr(setup, 'decrypt_self', lambda *args: other_version)
-    with pytest.raises(setup.SetupError, match='Versión del ELF incompatible'):
+    with pytest.raises(setup.SetupError, match='not the Tokyo Jungle version'):
         setup.prepare(root, [], licenses, tool)
     assert (root/'mounted/EBOOT.ELF').read_bytes() == ELF
 
@@ -155,7 +155,7 @@ def test_symlink_mount_rejected(inputs, tmp_path):
                                       capture_output=True)
         assert result.returncode == 0
     try:
-        with pytest.raises(setup.SetupError, match='enlace'):
+        with pytest.raises(setup.SetupError, match='Links and reparse points'):
             setup.prepare(root, [base], licenses, tool)
         assert not list(outside.iterdir())
     finally:
@@ -200,7 +200,7 @@ def test_missing_license_rolls_back_before_external_tool(inputs, tmp_path, monke
     def forbidden(*args, **kwargs):
         pytest.fail('RPCS3 must not run without authenticated license')
     monkeypatch.setattr(setup.subprocess, 'run', forbidden)
-    with pytest.raises(setup.SetupError, match='Falta una licencia'):
+    with pytest.raises(setup.SetupError, match='No valid RAP license'):
         setup.prepare(root, [dlc], licenses, tool)
     assert (root/'mounted/EBOOT.ELF').read_bytes() == ELF
 
@@ -209,7 +209,7 @@ def test_modified_original_refused_on_noop(inputs):
     root, base, licenses, tool = inputs
     setup.prepare(root, [base], licenses, tool)
     (root/'packages'/BASE/'content/USRDIR/data/base').write_bytes(b'tampered')
-    with pytest.raises(setup.SetupError, match='alterado'):
+    with pytest.raises(setup.SetupError, match='was modified'):
         setup.prepare(root, [], licenses, tool)
     assert (root/'mounted/USRDIR/data/base').read_bytes() == b'base'
 
@@ -223,7 +223,7 @@ def test_reparse_point_mount_rejected_without_admin(inputs, tmp_path):
     result = setup.subprocess.run(command, capture_output=True)
     assert result.returncode == 0
     try:
-        with pytest.raises(setup.SetupError, match='enlace'):
+        with pytest.raises(setup.SetupError, match='Links and reparse points'):
             setup.prepare(root, [base], licenses, tool)
         assert not list(outside.iterdir())
     finally:
@@ -234,24 +234,24 @@ def test_conflicting_setup_lock_refuses_changes(inputs):
     root, base, licenses, tool = inputs
     root.mkdir()
     (root/'.setup.lock').write_text('another process')
-    with pytest.raises(setup.SetupError, match='en curso'):
+    with pytest.raises(setup.SetupError, match='already running'):
         setup.prepare(root, [base], licenses, tool)
     assert not (root/'packages').exists()
 
 
-def test_cli_reports_spanish_error_without_secret_values(inputs, capsys):
+def test_cli_reports_error_without_secret_values(inputs, capsys):
     root, base, licenses, tool = inputs
     with pytest.raises(SystemExit) as error:
         setup.main(['--root', str(root), '--licenses', str(licenses), '--rpcs3', str(tool)])
     assert error.value.code == 1
-    assert 'paquete base' in capsys.readouterr().err
+    assert 'base game package' in capsys.readouterr().err
 
 
 def test_cli_optional_license_folder_and_success(inputs, capsys):
     root, base, _, tool = inputs
     assert setup.main(['--root', str(root), '--package', str(base), '--rpcs3', str(tool)]) == 0
     assert (root/'licenses').is_dir()
-    assert 'Contenido preparado.' in capsys.readouterr().out
+    assert 'Content prepared.' in capsys.readouterr().out
 
 
 def test_wrong_license_authentication_never_calls_tool(inputs, tmp_path, monkeypatch):
@@ -260,7 +260,7 @@ def test_wrong_license_authentication_never_calls_tool(inputs, tmp_path, monkeyp
     dlc = make_pkg(tmp_path/'finished.pkg.crdownload',
                    [('USRDIR/data/dlc/a.edat', edat(bytes(range(16))))], content_id=DLC)
     monkeypatch.setattr(setup.subprocess, 'run', lambda *a, **kw: pytest.fail('unauthenticated EDAT'))
-    with pytest.raises(setup.SetupError, match='Falta una licencia'):
+    with pytest.raises(setup.SetupError, match='No valid RAP license'):
         setup.prepare(root, [base, dlc], licenses, tool)
     assert not (root/'mounted').exists()
     assert (root/'packages'/DLC/'content/USRDIR/data/dlc/a.edat').exists()
@@ -296,7 +296,7 @@ def test_package_cannot_replace_private_generated_metadata(inputs, tmp_path):
     root, _, licenses, tool = inputs
     package = make_pkg(tmp_path/'reserved.pkg', [('USRDIR/EBOOT.BIN', b'synthetic-self'),
                        ('.lajungla/trophies/es/catalog.bin', b'untrusted')], content_id=BASE)
-    with pytest.raises(setup.SetupError, match='reservada'):
+    with pytest.raises(setup.SetupError, match='reserved for preparation'):
         setup.prepare(root, [package], licenses, tool)
     assert not (root/'mounted').exists()
 
@@ -360,7 +360,7 @@ def test_base_alone_names_the_missing_update(versioned):
 
 def test_update_alone_is_not_a_game(versioned):
     root, base, update, licenses, tool, new = versioned
-    with pytest.raises(setup.SetupError, match='paquete base'):
+    with pytest.raises(setup.SetupError, match='base game package'):
         setup.prepare(root, [update], licenses, tool)
 
 
@@ -412,5 +412,49 @@ def test_unsupported_self_revision_falls_back_to_rpcs3_per_license(versioned, mo
     assert setup._elf(data, list(reversed(raps)), tool, work) == new
     assert seen[2:] == [bytes(range(16))]
     assert not (work/'rpcs3/dev_hdd0/home/00000001/exdata'/f'{content_id}.rap').exists()
-    with pytest.raises(setup.SetupError, match='ELF válido'):
+    with pytest.raises(setup.SetupError, match='valid ELF'):
         setup._elf(data, [bytes(16)], tool, work)
+
+
+def test_rpcs3_decrypts_the_executable_and_then_the_edats_in_one_preparation(versioned, tmp_path, monkeypatch):
+    """The whole v1.01 path: RPCS3 for EBOOT.BIN, then RPCS3 again for each EDAT.
+
+    Both steps share one private RPCS3 profile, and RPCS3 makes its own profile
+    folders, so the second step must accept that they are already there.
+    """
+    root, base, update, licenses, tool, new = versioned
+    game_rap, dlc_rap = bytes(range(16)), bytes(range(16, 32))
+    (licenses/'game.rap').write_bytes(game_rap)
+    (licenses/'dlc.rap').write_bytes(dlc_rap)
+    self_file = b'SCE\0' + bytes(60) + b'NPD\0' + bytes(12) + BASE.encode() + bytes(64)
+    update = make_pkg(tmp_path/'update-self.pkg', [
+        ('USRDIR/EBOOT.BIN', self_file),
+        ('PARAM.SFO', make_sfo(APP_VER='01.01', VERSION='01.00'))], content_id=BASE)
+    encrypted = edat(dlc_rap)
+    dlc = make_pkg(tmp_path/'dlc.pkg', [('USRDIR/data/dlc/a.edat', encrypted),
+                                        ('PARAM.SFO', make_sfo(VERSION='01.00'))], content_id=DLC)
+
+    def refuse(payload, key=None):
+        raise setup.UnsupportedSelf('0x1c')
+    monkeypatch.setattr(setup, 'decrypt_self', refuse)
+    decrypted = []
+
+    def run(command, cwd, **kwargs):
+        exdata = Path(cwd)/'dev_hdd0/home/00000001/exdata'
+        exdata.mkdir(parents=True, exist_ok=True)  # RPCS3 does this on every start
+        source = Path(command[-1])
+        decrypted.append(source.name)
+        if source.name == 'EBOOT.BIN':
+            if (exdata/f'{BASE}.rap').read_bytes() == game_rap:
+                source.with_name('EBOOT.elf').write_bytes(new)
+        else:
+            assert (exdata/f'{DLC}.rap').read_bytes() == dlc_rap
+            assert not (exdata/f'{BASE}.rap').exists()
+            source.with_name(source.name + '.unedat').write_bytes(b'decrypted')
+        return type('Done', (), {'returncode': 0})()
+    monkeypatch.setattr(setup.subprocess, 'run', run)
+    assert setup.prepare(root, [base, update, dlc], licenses, tool)['changed'] is True
+    assert decrypted.count('a.edat') == 1 and decrypted[-1] == 'a.edat'
+    assert (root/'mounted/EBOOT.ELF').read_bytes() == new
+    assert (root/'mounted/USRDIR/data/dlc/a.edat').read_bytes() == b'decrypted'
+    assert not list(root.glob('.prepare-*'))

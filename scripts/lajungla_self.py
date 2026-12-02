@@ -30,7 +30,7 @@ class UnsupportedSelf(SelfError):
 
 def rap_to_klicensee(rap):
     if len(rap) != 16:
-        raise SelfError('El RAP debe contener exactamente 16 bytes')
+        raise SelfError('A RAP must be exactly 16 bytes')
     key = bytearray(AES.new(bytes.fromhex('869f7745c13fd890ccf29188e3cc3edf'), AES.MODE_ECB).decrypt(rap))
     order = [12, 3, 6, 4, 1, 11, 15, 8, 2, 7, 0, 5, 10, 14, 13, 9]
     e1 = bytes.fromhex('a93e1fd67c55a329b75fdda62a95c7a5')
@@ -52,7 +52,7 @@ def rap_to_klicensee(rap):
 def decrypt_self(data, klicensee=None, *, erk=ERK_16, riv=RIV_16):
     def read(offset, size):
         if offset < 0 or size < 0 or offset > len(data) or size > len(data)-offset:
-            raise SelfError('SELF truncado o intervalo inválido')
+            raise SelfError('Truncated SELF or invalid range')
         return data[offset:offset+size]
 
     def unpack(fmt, offset):
@@ -62,10 +62,10 @@ def decrypt_self(data, klicensee=None, *, erk=ERK_16, riv=RIV_16):
         return AES.new(key, AES.MODE_CTR, nonce=b'', initial_value=int.from_bytes(iv, 'big')).decrypt(block)
 
     if read(0, 4) != b'SCE\0' or unpack('>H', 10)[0] != 1:
-        raise SelfError('No es un SELF de PS3')
+        raise SelfError('Not a PS3 SELF')
     rev = unpack('>H', 8)[0]
     if rev != 0x16:
-        raise UnsupportedSelf(f'Revisión SELF no compatible: {rev:#x}')
+        raise UnsupportedSelf(f'Unsupported SELF key revision: {rev:#x}')
     meta_off = 32 + unpack('>I', 12)[0]
     header_size = unpack('>Q', 16)[0]
     app, elf_off, ph_off, sh_off = unpack('>4Q', 0x28)
@@ -80,7 +80,7 @@ def decrypt_self(data, klicensee=None, *, erk=ERK_16, riv=RIV_16):
         while ctrl+16 <= end:
             kind, size = unpack('>II', ctrl)
             if size < 16 or size > end-ctrl:
-                raise SelfError('Control SELF inválido')
+                raise SelfError('Invalid SELF control block')
             if kind == 3 and size >= 96 and read(ctrl+16, 4) == b'NPD\0':
                 license_type = unpack('>I', ctrl+24)[0]
                 break
@@ -89,40 +89,40 @@ def decrypt_self(data, klicensee=None, *, erk=ERK_16, riv=RIV_16):
             license_key = klicensee if klicensee is not None else KLIC_FREE
         elif license_type in (1, 2):
             if klicensee is None:
-                raise SelfError('Este SELF necesita el RAP propio del usuario')
+                raise SelfError('This SELF needs the user\'s own RAP license')
             license_key = klicensee
         else:
-            raise SelfError('Tipo de licencia NPDRM no compatible')
+            raise SelfError('Unsupported NPDRM license type')
         if len(license_key) != 16:
-            raise SelfError('Licencia inválida')
+            raise SelfError('Invalid license')
         wrapping = AES.new(KLIC_KEY, AES.MODE_ECB).decrypt(license_key)
         root = AES.new(wrapping, AES.MODE_CBC, iv=bytes(16)).decrypt(root)
     elif self_type != 4:
-        raise SelfError('SELF no es una aplicación')
+        raise SelfError('The SELF is not an application')
     root = AES.new(erk, AES.MODE_CBC, iv=riv).decrypt(root)
     if root[16:32] != bytes(16) or root[48:64] != bytes(16):
-        raise SelfError('La licencia o las claves no abren los metadatos')
+        raise SelfError('The license or keys do not open the metadata')
     if header_size <= meta_off+64:
-        raise SelfError('Metadatos SELF ausentes')
+        raise SelfError('SELF metadata is missing')
     md = ctr(root[:16], root[32:48], read(meta_off+64, header_size-meta_off-64))
     if len(md) < 32:
-        raise SelfError('Metadatos SELF truncados')
+        raise SelfError('Truncated SELF metadata')
     nsec, nkeys = struct.unpack_from('>II', md, 12)
     if nsec > 256 or nkeys > 1024 or 32+nsec*48+nkeys*16 > len(md):
-        raise SelfError('Tabla de metadatos inválida')
+        raise SelfError('Invalid metadata table')
     dkeys = md[32+nsec*48:32+nsec*48+nkeys*16]
     eh = read(elf_off, 64)
     if eh[:6] != b'\x7fELF\x02\x02':
-        raise SelfError('ELF no es de 64 bits big-endian')
+        raise SelfError('The ELF is not 64-bit big-endian')
     e_phoff, e_shoff = struct.unpack_from('>QQ', eh, 32)
     phentsize, phnum, shentsize, shnum = struct.unpack_from('>4H', eh, 54)
     if phentsize != 56 or not 0 < phnum <= 64 or shnum > 4096 or (shnum and shentsize != 64):
-        raise SelfError('Cabeceras ELF inválidas')
+        raise SelfError('Invalid ELF headers')
     ph = read(ph_off, phnum*56)
     segments = [struct.unpack_from('>II6Q', ph, i*56) for i in range(phnum)]
     length = max([64, e_phoff+len(ph), e_shoff+shnum*64] + [p[2]+p[5] for p in segments])
     if length > 256*1024*1024:
-        raise SelfError('ELF excede el límite de memoria permitido')
+        raise SelfError('The ELF exceeds the allowed memory limit')
     out = bytearray(length)
     out[:64] = eh
     out[e_phoff:e_phoff+len(ph)] = ph
@@ -133,31 +133,31 @@ def decrypt_self(data, klicensee=None, *, erk=ERK_16, riv=RIV_16):
         if kind != 2:
             continue
         if index >= phnum:
-            raise SelfError('Índice de segmento ELF inválido')
+            raise SelfError('Invalid ELF segment index')
         block = read(off, size)
         if encrypted == 3:
             if ki >= nkeys or vi >= nkeys:
-                raise SelfError('Índice de clave de segmento inválido')
+                raise SelfError('Invalid segment key index')
             block = ctr(dkeys[ki*16:ki*16+16], dkeys[vi*16:vi*16+16], block)
         elif encrypted not in (0, 1):
-            raise SelfError('Cifrado de segmento no compatible')
+            raise SelfError('Unsupported segment encryption')
         dest, expected = segments[index][2], segments[index][5]
         if compressed == 2:
             try:
                 decoder = zlib.decompressobj()
                 block = decoder.decompress(block, expected+1)
                 if not decoder.eof or decoder.unconsumed_tail:
-                    raise SelfError('Segmento comprimido inválido')
+                    raise SelfError('Invalid compressed segment')
             except zlib.error as exc:
-                raise SelfError('El segmento no se descomprime') from exc
+                raise SelfError('The segment does not decompress') from exc
         if len(block) != expected:
-            raise SelfError('Tamaño de segmento ELF incorrecto')
+            raise SelfError('Wrong ELF segment size')
         out[dest:dest+expected] = block
     return bytes(out)
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Prepara el ELF de tu copia para LaJungla')
+    parser = argparse.ArgumentParser(description='Prepare the ELF of your copy of Tokyo Jungle')
     parser.add_argument('self', type=Path)
     parser.add_argument('--rap', type=Path)
     parser.add_argument('-o', '--output', type=Path, required=True)

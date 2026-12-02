@@ -40,7 +40,7 @@ def test_preserves_elf_layout_and_decrypts_segment():
 
 
 def test_wrong_metadata_key_is_rejected():
-    with pytest.raises(SelfError, match='metadatos'):
+    with pytest.raises(SelfError, match='metadata'):
         decrypt_self(synthetic_self(), erk=bytes([1])*32, riv=bytes(16))
 
 

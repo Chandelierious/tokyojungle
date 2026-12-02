@@ -118,7 +118,7 @@ def test_source_changed_during_install_is_not_published(tmp_path):
             data[-1] ^= 1
             source.write_bytes(data)
             changed = True
-    with pytest.raises(PackageError, match='cambi'):
+    with pytest.raises(PackageError, match='changed during installation'):
         install_package(source, tmp_path/'install', progress=mutate)
     packages = tmp_path/'install'/'packages'
     assert not packages.exists() or not list(packages.iterdir())

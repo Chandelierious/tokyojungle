@@ -21,22 +21,22 @@ class CatalogError(ValueError):
 def read_trp(path):
     data = Path(path).read_bytes()
     if len(data) < 64 or len(data) > 64*1024*1024:
-        raise CatalogError('Tamaño TRP inválido')
+        raise CatalogError('Invalid TRP size')
     magic, version, size, count, entry_size = struct.unpack_from('>IIQII', data)
     if magic != 0xdca24d00 or version not in (1, 2, 3) or size != len(data) or entry_size != 64 or count > 1024 or 64+64*count > size:
-        raise CatalogError('Cabecera TRP inválida')
+        raise CatalogError('Invalid TRP header')
     entries, ranges = {}, []
     for index in range(count):
         entry = data[64+index*64:128+index*64]
         try:
             name = entry[:32].split(b'\0')[0].decode('ascii')
         except UnicodeError as exc:
-            raise CatalogError('Nombre TRP inválido') from exc
+            raise CatalogError('Invalid TRP entry name') from exc
         if not name or any(c not in 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.' for c in name) or name in ('.', '..') or name.casefold() in {n.casefold() for n in entries}:
-            raise CatalogError('Nombre TRP inseguro o duplicado')
+            raise CatalogError('Unsafe or duplicate TRP entry name')
         offset, length = struct.unpack_from('>QQ', entry, 32)
         if offset < 64+64*count or offset > size or length > size-offset or any(offset < b and a < offset+length for a, b in ranges):
-            raise CatalogError('Intervalo TRP inválido')
+            raise CatalogError('Invalid TRP range')
         ranges.append((offset, offset+length))
         entries[name] = data[offset:offset+length]
     return entries
@@ -44,13 +44,13 @@ def read_trp(path):
 
 def _xml(data):
     if len(data) > 1024*1024 or b'<!DOCTYPE' in data.upper() or b'<!ENTITY' in data.upper():
-        raise CatalogError('XML de trofeos no permitido')
+        raise CatalogError('Trophy XML uses a construct that is not allowed')
     try:
         result = ET.fromstring(data)
     except ET.ParseError as exc:
-        raise CatalogError('XML de trofeos inválido') from exc
+        raise CatalogError('Invalid trophy XML') from exc
     if result.tag != 'trophyconf':
-        raise CatalogError('Raíz de trofeos inválida')
+        raise CatalogError('Invalid trophy root element')
     return result
 
 
@@ -62,31 +62,31 @@ def _records(root):
             grade = GRADES[trophy.attrib['ttype']]
             pid = int(trophy.get('pid', '-1'))
             if tid in result or not 0 <= tid < 128 or pid < -1 or pid >= 128 or trophy.get('hidden') not in ('yes', 'no'):
-                raise CatalogError('ID o atributos de trofeo inválidos')
+                raise CatalogError('Invalid trophy ID or attributes')
             result[tid] = {'id': tid, 'grade': grade, 'hidden': trophy.get('hidden') == 'yes', 'pid': pid,
                            'name': trophy.findtext('name', ''), 'description': trophy.findtext('detail', ''),
                            'icon': f'icons/TROP{tid:03}.PNG'}
     except (ValueError, KeyError) as exc:
-        raise CatalogError('Definición de trofeo inválida') from exc
+        raise CatalogError('Invalid trophy definition') from exc
     if not result:
-        raise CatalogError('Catálogo sin trofeos')
+        raise CatalogError('The catalog has no trophies')
     for trophy in result.values():
         if trophy['pid'] != -1 and (trophy['pid'] not in result or result[trophy['pid']]['grade'] != 1):
-            raise CatalogError('Relación de platino inválida')
+            raise CatalogError('Invalid platinum link')
     return result
 
 
 def extract_catalog(trp, communication_id='NPWR01344_00', language=1):
     if communication_id != 'NPWR01344_00':
-        raise CatalogError('Este motor admite solamente NPWR01344_00')
+        raise CatalogError('This engine supports only NPWR01344_00')
     entries = read_trp(trp)
     if 'TROPCONF.SFM' not in entries:
-        raise CatalogError('Falta TROPCONF.SFM')
+        raise CatalogError('TROPCONF.SFM is missing')
     canonical = _records(_xml(entries['TROPCONF.SFM']))
     localized = _xml(entries.get(f'TROP_{language:02}.SFM', entries.get('TROP.SFM', entries['TROPCONF.SFM'])))
     records = _records(localized)
     if set(records) != set(canonical) or any(any(records[i][key] != canonical[i][key] for key in ('grade', 'hidden', 'pid')) for i in canonical):
-        raise CatalogError('El catálogo traducido no coincide con los IDs originales')
+        raise CatalogError('The translated catalog does not match the original IDs')
     catalog = {'format': 1, 'communication_id': communication_id, 'title': localized.findtext('title-name', ''),
                'description': localized.findtext('title-detail', ''), 'trophies': [records[i] for i in sorted(records)]}
     return catalog, entries
@@ -99,7 +99,7 @@ def encode_catalog(catalog):
     def string(value, limit):
         encoded = value.encode('utf-8')
         if len(encoded) >= limit or '\0' in value:
-            raise CatalogError('Texto de trofeo demasiado largo o inválido')
+            raise CatalogError('Trophy text is too long or invalid')
         integer(len(encoded))
         data.extend(encoded)
     integer(len(catalog['trophies']))
@@ -151,7 +151,7 @@ def prepare_catalog(trp, output, language=1):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Extrae metadatos privados de trofeos desde tu TROPHY.TRP')
+    parser = argparse.ArgumentParser(description='Extract private trophy metadata from your TROPHY.TRP')
     parser.add_argument('trp', type=Path)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--language', type=int, default=1)
@@ -159,8 +159,8 @@ def main():
     try:
         catalog = prepare_catalog(args.trp, args.output, args.language)
     except (CatalogError, OSError) as exc:
-        parser.exit(1, f'Error de trofeos: {exc}\n')
-    print(f"Catálogo privado preparado: {len(catalog['trophies'])} trofeos; no se publicó contenido.")
+        parser.exit(1, f'Trophy error: {exc}\n')
+    print(f"Private catalog prepared: {len(catalog['trophies'])} trophies; nothing was published.")
 
 
 if __name__ == '__main__':

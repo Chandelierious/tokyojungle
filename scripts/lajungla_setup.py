@@ -43,7 +43,7 @@ def _no_links(path):
         except FileNotFoundError:
             continue
         if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
-            raise SetupError(f'No se permite un enlace o punto de reanálisis: {part}')
+            raise SetupError(f'Links and reparse points are not allowed: {part}')
     return path
 
 
@@ -55,7 +55,7 @@ def _inventory(root):
     for item in sorted(directory.iterdir()):
         _no_links(item)
         if not item.is_dir():
-            raise SetupError('Entrada inesperada en packages')
+            raise SetupError('Unexpected entry in packages')
         manifest_path = _no_links(item/'manifest.json')
         try:
             manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
@@ -63,28 +63,28 @@ def _inventory(root):
             if (manifest['schema'] != 1 or storage != item.name
                     or ('update' in manifest) != (storage != manifest['content_id'])
                     or not storage.startswith(manifest['content_id'])):
-                raise SetupError('Identidad de manifiesto incompatible')
+                raise SetupError('Package manifest does not match its folder')
             files = []
             names = set()
             for entry in manifest['files']:
                 name = safe_name(entry['path'])
                 if name.casefold() in names:
-                    raise SetupError('Ruta duplicada en manifiesto')
+                    raise SetupError('Duplicate path in manifest')
                 names.add(name.casefold())
                 source = _no_links(item/'content'/name)
                 if not source.is_file() or sha256_file(source) != entry['sha256']:
-                    raise SetupError(f'Contenido instalado alterado: {item.name}/{name}')
+                    raise SetupError(f'Installed content was modified: {item.name}/{name}')
                 files.append((name, source))
             installed.append((item.name, files, manifest))
         except (OSError, KeyError, TypeError, json.JSONDecodeError) as exc:
-            raise SetupError(f'Manifiesto de paquete inválido: {item.name}') from exc
+            raise SetupError(f'Invalid package manifest: {item.name}') from exc
     return installed
 
 
 def _licenses(directory):
     directory = _no_links(directory)
     if not directory.is_dir():
-        raise SetupError('La carpeta de licencias no existe')
+        raise SetupError('The license folder does not exist')
     # Licenses are often kept one folder per package, next to each PKG, so
     # look below the folder too. Links are refused, never followed.
     result = []
@@ -99,7 +99,7 @@ def _licenses(directory):
             _no_links(path)
             value = path.read_bytes()
             if len(value) != 16:
-                raise SetupError(f'La licencia RAP debe tener 16 bytes: {path.name}')
+                raise SetupError(f'A RAP license must be 16 bytes: {path.name}')
             if value not in result:
                 result.append(value)
     return result
@@ -109,18 +109,18 @@ def _edat_license(path, licenses):
     with path.open('rb') as stream:
         header = stream.read(0xb0)
     if len(header) != 0xb0 or header[:4] != b'NPD\0':
-        raise SetupError(f'Cabecera EDAT inválida: {path.name}')
+        raise SetupError(f'Invalid EDAT header: {path.name}')
     version, license_type = struct.unpack_from('>II', header, 4)
     flags = struct.unpack_from('>I', header, 0x80)[0]
     if (version, license_type, flags) != (3, 2, 0x3c):
-        raise SetupError(f'Formato EDAT no compatible: {path.name}')
+        raise SetupError(f'Unsupported EDAT format: {path.name}')
     try:
         cid = header[0x10:0x40].split(b'\0')[0].decode('ascii')
         safe_name(cid)
         if '/' in cid or not cid:
             raise ValueError()
     except (UnicodeError, ValueError) as exc:
-        raise SetupError('Content ID EDAT inválido') from exc
+        raise SetupError('Invalid EDAT Content ID') from exc
     for rap in licenses:
         hkey = AES.new(EDAT_KEY0, AES.MODE_CBC, bytes(16)).decrypt(rap_to_klicensee(rap))
         mac = CMAC.new(hkey, header[:0xa0], ciphermod=AES)
@@ -129,13 +129,13 @@ def _edat_license(path, licenses):
         except ValueError:
             continue
         return cid, rap
-    raise SetupError(f'Falta una licencia RAP válida para {cid}')
+    raise SetupError(f'No valid RAP license found for {cid}')
 
 
 def _private_rpcs3(executable, directory):
     executable = _no_links(executable)
     if not executable.is_file():
-        raise SetupError('No se encontró el ejecutable oficial de RPCS3')
+        raise SetupError('RPCS3 executable not found')
     if (directory/executable.name).is_file():
         return directory/executable.name  # already made for this preparation
     directory.mkdir()
@@ -158,29 +158,30 @@ def _decrypt_edats(stage, licenses, executable, work):
     matches = [(path, *_edat_license(path, licenses)) for path in files]
     tool = _private_rpcs3(executable, work/'rpcs3')
     exdata = tool.parent/'dev_hdd0/home/00000001/exdata'
-    exdata.mkdir(parents=True)
+    # The EBOOT fallback, or RPCS3 itself on an earlier call, may have made it.
+    exdata.mkdir(parents=True, exist_ok=True)
     for _, cid, rap in matches:
         target = exdata/f'{cid}.rap'
         if target.exists() and target.read_bytes() != rap:
-            raise SetupError(f'Licencias contradictorias para {cid}')
+            raise SetupError(f'Conflicting licenses for {cid}')
         target.write_bytes(rap)
     for path, _, _ in matches:
         output = path.with_name(path.name + '.unedat')
         if output.exists():
-            raise SetupError(f'Conflicto con salida EDAT: {output.name}')
+            raise SetupError(f'EDAT output already exists: {output.name}')
         try:
             result = subprocess.run([str(tool), '--headless', '--decrypt', str(path)],
                                     cwd=tool.parent, capture_output=True, timeout=120,
                                     creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
                                     check=False)
         except (OSError, subprocess.TimeoutExpired) as exc:
-            raise SetupError(f'RPCS3 no pudo descifrar {path.name}') from exc
+            raise SetupError(f'RPCS3 could not decrypt {path.name}') from exc
         # Do not forward external logs: they may contain private license values.
         if result.returncode or not output.is_file() or output.stat().st_size == 0:
-            raise SetupError(f'RPCS3 no pudo descifrar {path.name}')
+            raise SetupError(f'RPCS3 could not decrypt {path.name}')
         with output.open('rb') as stream:
             if stream.read(4) == b'NPD\0':
-                raise SetupError(f'RPCS3 devolvió un EDAT todavía cifrado: {path.name}')
+                raise SetupError(f'RPCS3 returned an EDAT that is still encrypted: {path.name}')
         os.replace(output, path)
 
 
@@ -232,7 +233,7 @@ def _elf_with_rpcs3(data, licenses, executable, work):
                                         creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
                                         check=False)
             except (OSError, subprocess.TimeoutExpired) as exc:
-                raise SetupError('RPCS3 no pudo descifrar EBOOT.BIN') from exc
+                raise SetupError('RPCS3 could not decrypt EBOOT.BIN') from exc
             output = next((path for path in outputs if path.is_file()), None)
             if output is not None:
                 elf = output.read_bytes()
@@ -262,13 +263,13 @@ def _elf(data, licenses, executable=None, work=None):
     if result is None and unsupported:
         result = _elf_with_rpcs3(data, licenses, executable, work)
     if result is None:
-        raise SetupError('No se pudo obtener un ELF válido; comprueba las licencias del juego base')
+        raise SetupError('Could not get a valid ELF; check the base game license')
     digest = hashlib.sha256(result).hexdigest()
     if digest == BASE_ELF_SHA256 and digest != EXPECTED_ELF_SHA256:
         raise SetupError('This build is for Tokyo Jungle v1.01 and the packages give v1.00: '
                          'add the v1.01 update package (...-A0101-V0100-PE.pkg) and prepare again')
     if digest != EXPECTED_ELF_SHA256:
-        raise SetupError('Versión del ELF incompatible con esta recompilación de Tokyo Jungle')
+        raise SetupError('This ELF is not the Tokyo Jungle version this build was recompiled from')
     return result
 
 
@@ -278,7 +279,7 @@ def _mount_plan(installed):
     bases = [item for item in installed if 'update' not in item[2]
              and any(name.casefold() == 'usrdir/eboot.bin' for name, _ in item[1])]
     if len(bases) != 1:
-        raise SetupError('Se necesita exactamente un paquete base con USRDIR/EBOOT.BIN')
+        raise SetupError('Exactly one base game package with USRDIR/EBOOT.BIN is required')
     base = bases[0]
     plan, occupied = [], set()
     for item in [base, *updates, *(item for item in installed if item is not base and item not in updates)]:
@@ -297,12 +298,12 @@ def _mount_plan(installed):
                         or magic in {b'SCE\0', b'\x7fELF'} or magic[:2] == b'MZ'):
                     raise SetupError(f'Update package carries code besides EBOOT.BIN: {name}')
                 if lower == '.lajungla' or lower.startswith('.lajungla/'):
-                    raise SetupError('El paquete ocupa una ruta reservada de preparación')
+                    raise SetupError('The package uses a path reserved for preparation')
                 if lower in occupied:
                     plan[:] = [(n, s) for n, s in plan if n.casefold() != lower]
                 elif (any(p.as_posix().casefold() in occupied for p in Path(name).parents if str(p) != '.')
                         or any(existing.startswith(lower+'/') for existing in occupied)):
-                    raise SetupError(f'Conflicto al montar contenido: {name}')
+                    raise SetupError(f'Conflict while mounting content: {name}')
                 occupied.add(lower)
                 plan.append((name, source))
             continue
@@ -314,21 +315,21 @@ def _mount_plan(installed):
                 if (source.suffix.lower() in {'.dll', '.exe', '.sprx', '.prx', '.self', '.elf'}
                         or magic in {b'SCE\0', b'\x7fELF'} or magic[:2] == b'MZ'
                         or Path(name).name.casefold() == 'eboot.bin'):
-                    raise SetupError(f'El DLC contiene código que necesita recompilación: {name}')
+                    raise SetupError(f'DLC contains code that would need recompiling: {name}')
                 if not lower.startswith('usrdir/data/dlc/'):
                     if lower.startswith('usrdir/'):
-                        raise SetupError(f'Ruta DLC no compatible: {name}')
+                        raise SetupError(f'Unsupported DLC path: {name}')
                     continue  # PKG metadata is not a mounted DLC asset.
             if lower == '.lajungla' or lower.startswith('.lajungla/'):
-                raise SetupError('El paquete ocupa una ruta reservada de preparación')
+                raise SetupError('The package uses a path reserved for preparation')
             if lower in occupied or any(p.as_posix().casefold() in occupied for p in Path(name).parents if str(p) != '.'):
-                raise SetupError(f'Conflicto al montar contenido: {name}')
+                raise SetupError(f'Conflict while mounting content: {name}')
             if any(existing.startswith(lower+'/') for existing in occupied):
-                raise SetupError(f'Conflicto al montar contenido: {name}')
+                raise SetupError(f'Conflict while mounting content: {name}')
             occupied.add(lower)
             plan.append((name, source))
     if 'eboot.elf' in occupied or '.lajungla-setup.json' in occupied:
-        raise SetupError('El paquete ocupa una ruta reservada de preparación')
+        raise SetupError('The package uses a path reserved for preparation')
     return plan
 
 
@@ -343,19 +344,19 @@ def prepare(root, packages, licenses, rpcs3, elf_output=None):
     mounted = _no_links(root/'mounted')
     save = _no_links(root/'savedata')
     if save.exists() and not save.is_dir():
-        raise SetupError('La ruta de partidas debe ser una carpeta')
+        raise SetupError('The save path must be a folder')
     _no_links(root/'packages')
     export = _no_links(elf_output) if elf_output is not None else None
     if export and (export.name.casefold() == 'param.sfo' or export == root or export == root/'.setup.lock' or export.is_dir()
                    or export.is_relative_to(root/'packages')
                    or export.is_relative_to(mounted) or export.is_relative_to(save)):
-        raise SetupError('La salida ELF debe estar fuera de paquetes, montaje y partidas')
+        raise SetupError('The ELF output must be outside packages, the mount and saves')
     lock = root/'.setup.lock'
     _no_links(lock)
     try:
         handle = lock.open('x')
     except FileExistsError as exc:
-        raise SetupError('Ya existe una preparación en curso (.setup.lock)') from exc
+        raise SetupError('Another preparation is already running (.setup.lock)') from exc
     try:
         with handle:
             handle.write(str(os.getpid()))
@@ -427,7 +428,7 @@ def prepare(root, packages, licenses, rpcs3, elf_output=None):
                         outputs.append((_no_links(export.parent/'PARAM.SFO'), sfo))
                     for index, (target, source) in enumerate(outputs):
                         if target.is_dir():
-                            raise SetupError('Una carpeta ocupa una salida de preparación')
+                            raise SetupError('A folder is in the way of a preparation output')
                         fd, name = tempfile.mkstemp(prefix='.lajungla-export-', dir=target.parent)
                         os.close(fd)
                         temporary_output = Path(name)
@@ -467,9 +468,9 @@ def prepare(root, packages, licenses, rpcs3, elf_output=None):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='Prepara tu copia local de Tokyo Jungle sin modificar los paquetes originales')
+    parser = argparse.ArgumentParser(description='Prepare your local copy of Tokyo Jungle without modifying the original packages')
     parser.add_argument('--root', type=Path, required=True)
-    parser.add_argument('--licenses', type=Path, help='Carpeta RAP; por defecto ROOT/licenses')
+    parser.add_argument('--licenses', type=Path, help='RAP folder; ROOT/licenses by default')
     parser.add_argument('--rpcs3', type=Path, required=True)
     parser.add_argument('--elf-output', type=Path)
     parser.add_argument('--package', type=Path, action='append', default=[])
@@ -477,8 +478,8 @@ def main(argv=None):
     try:
         result = prepare(args.root, args.package, args.licenses, args.rpcs3, args.elf_output)
     except (SetupError, PackageError) as exc:
-        parser.exit(1, f'Error de preparación: {exc}\n')
-    print('Contenido preparado.' if result['changed'] else 'Contenido ya preparado; sin cambios.')
+        parser.exit(1, f'Preparation error: {exc}\n')
+    print('Content prepared.' if result['changed'] else 'Content already prepared; nothing changed.')
     print(json.dumps(result, ensure_ascii=False))
     return 0
 
