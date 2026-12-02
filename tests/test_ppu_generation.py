@@ -103,7 +103,7 @@ class SplitBridgeTests(unittest.TestCase):
     def test_font_queue_hooks_are_idempotent(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'ppu.cpp'
-            path.write_text('void func_001C0540(ppu_context* ctx) {\n'
+            path.write_text('void func_001BF754(ppu_context* ctx) {\n'
                             '        ctx->gpr[11] = (int64_t)(int32_t)(0x55);\n'
                             '        vm_write32(ctx->gpr[30] + 0x790, ctx->gpr[31]);\n}\n')
             self.assertTrue(post_lift.patch_font_queue_file(path))
