@@ -178,7 +178,7 @@ void emit(const Trophy& trophy) {
 #ifdef LAJUNGLA_RECOMP_ACHIEVEMENTS
     { std::lock_guard<std::mutex> guard(sdk_mutex);if(sdk_started){rl_ach_native(trophy.id);quiet=rl_ach_quiet_toasts()!=0;} }
 #endif
-    std::printf("[TJ] Trofeo desbloqueado: %u (grado %u)\n",trophy.id,trophy.grade);
+    std::printf("[TJ] Trophy unlocked: %u (grade %u)\n",trophy.id,trophy.grade);
     lajungla_trophy_notify_fn notify;
     {std::lock_guard<std::mutex> guard(mutex);notify=notification;}
     if(!quiet && notify) notify(trophy.id,trophy.name.c_str(),trophy.description.c_str());

@@ -41,6 +41,7 @@ extern "C" uint32_t tj_resolve_host_rip(uintptr_t rip, uintptr_t* out_offset);
 extern "C" HANDLE tj_frame_prof_main_thread(void);
 extern "C" volatile long g_rsx_survival_trace_armed;
 extern "C" void* cellGcm_fifo_kick_event(void);
+void tj_skip_tutorial_frame();   /* main.cpp: TJ_SKIP_TUTORIAL=1 */
 static HANDLE g_tj_present_thread = NULL;
 static int g_tj_fifo_kick_wait_requested = 0;
 
@@ -1687,6 +1688,7 @@ static uint32_t tj_present_fence_wait_service(void* opaque,
         tj_present_phase_tick(due, *context->qpc_active);
         cellGcmTickVBlank();
         lajungla_trophies_frame();
+        tj_skip_tutorial_frame();
         context->ticket_serviced = 1;
         tj_present_complete_ticket(context->awaiting_vblank);
         context->awaiting_vblank->generation = 0;
@@ -1799,8 +1801,16 @@ static DWORD WINAPI tj_present_thread(LPVOID kick_event_parameter)
     const char* vblank_source_request = getenv("TJ_VBLANK_SOURCE");
     char vblank_source_note[192] = "";
     int display_vblank = 0;
+    const uint32_t vblank_hz = tj_vblank_cadence_hz();
+    if (vblank_hz != 60)
+        fprintf(stderr, "[TJ-VBLANK-HZ] experiment: %u emulated VBlanks per second "
+                        "(the game was written for 60; frame-counted logic runs at %.2fx)\n",
+                vblank_hz, (double)vblank_hz / 60.0);
     if (vblank_source_request && _stricmp(vblank_source_request, "display") == 0) {
-        if (!rsx_ok)
+        if (vblank_hz != 60)
+            snprintf(vblank_source_note, sizeof(vblank_source_note),
+                     "reason=TJ_VBLANK_HZ=%u (the display source publishes 60 Hz only)", vblank_hz);
+        else if (!rsx_ok)
             snprintf(vblank_source_note, sizeof(vblank_source_note), "reason=no_window");
         else if (!vblank_qpc_active)
             snprintf(vblank_source_note, sizeof(vblank_source_note), "reason=no_qpc");
@@ -1908,6 +1918,7 @@ static DWORD WINAPI tj_present_thread(LPVOID kick_event_parameter)
             tj_present_phase_tick(vblank_due, vblank_qpc_active);
             cellGcmTickVBlank();
             lajungla_trophies_frame();
+            tj_skip_tutorial_frame();
             /* Consume the completed frame before releasing the guest into its
              * next SetFlip, then advance FIFO/user interrupts after that flip
              * boundary. This preserves the one-deep ticket. */

@@ -32,10 +32,10 @@ typedef struct {
 } TrophyModel;
 
 static const wchar_t *display_name(const Trophy *t) {
-    return t->hidden&&!t->unlocked?L"Trofeo oculto":t->name;
+    return t->hidden&&!t->unlocked?L"Hidden trophy":t->name;
 }
 static const wchar_t *display_description(const Trophy *t) {
-    return t->hidden&&!t->unlocked?L"Desbloquea este trofeo para ver su descripción.":t->description;
+    return t->hidden&&!t->unlocked?L"Unlock this trophy to see its description.":t->description;
 }
 static int utf8(const char *src,wchar_t *out,int capacity) {
     return src&&MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,src,-1,out,capacity)>0;
@@ -132,37 +132,37 @@ static char *read_file(const wchar_t *path,int *missing) {
     CloseHandle(file);return data;
 }
 static void timestamp_text(const Trophy *t,wchar_t *out,size_t cap) {
-    if(!t->unlocked){wcscpy_s(out,cap,L"Bloqueado");return;}
+    if(!t->unlocked){wcscpy_s(out,cap,L"Locked");return;}
     ULARGE_INTEGER ticks;ticks.QuadPart=(t->timestamp+11644473600ULL)*10000000ULL;
     FILETIME utc={ticks.LowPart,ticks.HighPart},local;SYSTEMTIME date;
     if(FileTimeToLocalFileTime(&utc,&local)&&FileTimeToSystemTime(&local,&date))
         swprintf(out,cap,L"%04u-%02u-%02u %02u:%02u",date.wYear,date.wMonth,date.wDay,date.wHour,date.wMinute);
-    else wcscpy_s(out,cap,L"Desbloqueado");
+    else wcscpy_s(out,cap,L"Unlocked");
 }
 static LRESULT CALLBACK trophy_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     TrophyModel *m=(TrophyModel*)GetWindowLongPtrW(hwnd,GWLP_USERDATA);
     if(msg==WM_CREATE) {
         m=(TrophyModel*)((CREATESTRUCTW*)lp)->lpCreateParams;
         SetWindowLongPtrW(hwnd,GWLP_USERDATA,(LONG_PTR)m);
-        wchar_t summary[512];swprintf(summary,_countof(summary),L"%ls — %d / %d trofeos desbloqueados",m->title,m->unlocked,m->count);
+        wchar_t summary[512];swprintf(summary,_countof(summary),L"%ls — %d / %d trophies unlocked",m->title,m->unlocked,m->count);
         HWND label=CreateWindowW(L"STATIC",summary,WS_CHILD|WS_VISIBLE,18,15,746,35,hwnd,NULL,NULL,NULL);
         m->list=CreateWindowExW(WS_EX_CLIENTEDGE,WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|LVS_REPORT|LVS_SINGLESEL|LVS_SHOWSELALWAYS,
             18,57,746,325,hwnd,(HMENU)1,NULL,NULL);
         ListView_SetExtendedListViewStyle(m->list,LVS_EX_FULLROWSELECT|LVS_EX_DOUBLEBUFFER);
-        const wchar_t *names[]={L"ID",L"Grado",L"Trofeo",L"Estado / fecha local"};
+        const wchar_t *names[]={L"ID",L"Grade",L"Trophy",L"Status / local date"};
         int widths[]={40,75,365,235};
         for(int i=0;i<4;i++){LVCOLUMNW col={0};col.mask=LVCF_TEXT|LVCF_WIDTH;col.pszText=(LPWSTR)names[i];col.cx=widths[i];ListView_InsertColumn(m->list,i,&col);}
         for(int i=0;i<m->count;i++) {
             Trophy *t=&m->rows[i];wchar_t id[16],when[64];swprintf(id,_countof(id),L"%d",t->id);
             LVITEMW item={0};item.mask=LVIF_TEXT;item.iItem=i;item.pszText=id;ListView_InsertItem(m->list,&item);
-            const wchar_t *grades[]={L"",L"Platino",L"Oro",L"Plata",L"Bronce"};
+            const wchar_t *grades[]={L"",L"Platinum",L"Gold",L"Silver",L"Bronze"};
             ListView_SetItemText(m->list,i,1,(LPWSTR)grades[t->grade]);
             ListView_SetItemText(m->list,i,2,(LPWSTR)display_name(t));
             timestamp_text(t,when,_countof(when));ListView_SetItemText(m->list,i,3,when);
         }
-        m->detail=CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",L"Selecciona un trofeo para ver su descripción.",
+        m->detail=CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",L"Select a trophy to see its description.",
             WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_MULTILINE|ES_READONLY|WS_VSCROLL,18,395,746,105,hwnd,(HMENU)2,NULL,NULL);
-        HWND close=CreateWindowW(L"BUTTON",L"Cerrar",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_DEFPUSHBUTTON,644,515,120,30,hwnd,(HMENU)IDCANCEL,NULL,NULL);
+        HWND close=CreateWindowW(L"BUTTON",L"Close",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_DEFPUSHBUTTON,644,515,120,30,hwnd,(HMENU)IDCANCEL,NULL,NULL);
         HFONT font=(HFONT)GetStockObject(DEFAULT_GUI_FONT);
         SendMessageW(label,WM_SETFONT,(WPARAM)font,TRUE);SendMessageW(m->list,WM_SETFONT,(WPARAM)font,TRUE);
         SendMessageW(m->detail,WM_SETFONT,(WPARAM)font,TRUE);SendMessageW(close,WM_SETFONT,(WPARAM)font,TRUE);
@@ -180,20 +180,20 @@ void lajungla_show_trophies(HWND owner,const wchar_t *catalog,const wchar_t *sta
     int missing=0;
     char *catalog_json=read_file(catalog,&missing);
     if(!catalog_json) {
-        MessageBoxW(owner,missing?L"Instala tu juego para extraer su catálogo de trofeos.":L"No se pudo leer el catálogo local de trofeos.",L"Trofeos · Tokyo Jungle",MB_OK|MB_ICONINFORMATION);return;
+        MessageBoxW(owner,missing?L"Install your game to extract its trophy catalog.":L"Could not read the local trophy catalog.",L"Trophies · Tokyo Jungle",MB_OK|MB_ICONINFORMATION);return;
     }
     char *state_json=read_file(state,&missing);
-    if(!state_json&&!missing) {free(catalog_json);MessageBoxW(owner,L"No se pudo leer el estado de trofeos. No se han modificado tus archivos.",L"Trofeos · Tokyo Jungle",MB_OK|MB_ICONERROR);return;}
+    if(!state_json&&!missing) {free(catalog_json);MessageBoxW(owner,L"Could not read the trophy state. Your files were not changed.",L"Trophies · Tokyo Jungle",MB_OK|MB_ICONERROR);return;}
     TrophyModel model={0};int valid=parse_model(catalog_json,state_json,&model);
     free(catalog_json);free(state_json);
-    if(!valid) {MessageBoxW(owner,L"El catálogo o el estado local de trofeos es inválido. No se muestran desbloqueos ni se modifican archivos.",L"Trofeos · Tokyo Jungle",MB_OK|MB_ICONERROR);return;}
+    if(!valid) {MessageBoxW(owner,L"The local trophy catalog or state is invalid. No unlocks are shown and no files are changed.",L"Trophies · Tokyo Jungle",MB_OK|MB_ICONERROR);return;}
     INITCOMMONCONTROLSEX controls={sizeof controls,ICC_LISTVIEW_CLASSES};InitCommonControlsEx(&controls);
     WNDCLASSW wc={0};wc.lpfnWndProc=trophy_proc;wc.hInstance=GetModuleHandleW(NULL);
     wc.hCursor=LoadCursorW(NULL,IDC_ARROW);wc.hbrBackground=(HBRUSH)(COLOR_BTNFACE+1);wc.lpszClassName=L"TokyoJungleTrophies";
     RegisterClassW(&wc);
     DWORD style=WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU;RECT r={0,0,784,560};AdjustWindowRect(&r,style,FALSE);
-    HWND view=CreateWindowW(wc.lpszClassName,L"Trofeos · Tokyo Jungle",style,CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,owner,NULL,wc.hInstance,&model);
-    if(!view){MessageBoxW(owner,L"No se pudo abrir la ventana de trofeos.",L"Tokyo Jungle",MB_OK|MB_ICONERROR);return;}
+    HWND view=CreateWindowW(wc.lpszClassName,L"Trophies · Tokyo Jungle",style,CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,owner,NULL,wc.hInstance,&model);
+    if(!view){MessageBoxW(owner,L"Could not open the trophy window.",L"Tokyo Jungle",MB_OK|MB_ICONERROR);return;}
     EnableWindow(owner,FALSE);ShowWindow(view,SW_SHOW);
     MSG msg;while(IsWindow(view)&&GetMessageW(&msg,NULL,0,0)>0) {
         if(!IsDialogMessageW(view,&msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}
@@ -222,7 +222,7 @@ int lajungla_trophy_selftest(void) {
     };
     TrophyModel model={0};
     if(!parse_model(fixture,NULL,&model)||model.count!=13||model.unlocked!=0)return 1;
-    if(wcscmp(display_name(&model.rows[0]),L"Trofeo oculto")||
+    if(wcscmp(display_name(&model.rows[0]),L"Hidden trophy")||
        !wcscmp(display_description(&model.rows[0]),L"Private description"))return 2;
     if(!parse_model(fixture,valid,&model)||model.unlocked!=1||
        wcscmp(display_name(&model.rows[2]),L"Secret fixture"))return 3;

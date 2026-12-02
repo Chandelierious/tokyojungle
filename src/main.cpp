@@ -2840,9 +2840,9 @@ extern "C" void cellPad_overlay_page_key(int);
 static void tj_register_trophy_menu(const char* catalog,const char* language)
 {
     tj_trophy_menu_configure(catalog,language);
-    const char* label=!strcmp(language,"en")?"Trophies":
+    const char* label=!strcmp(language,"es")?"Trofeos":
                       !strcmp(language,"fr")?"Trophées":
-                      !strcmp(language,"pt")?"Troféus":"Trofeos";
+                      !strcmp(language,"pt")?"Troféus":"Trophies";
     if(cellPad_overlay_register_page(label,tj_trophy_menu_render,
                                     tj_trophy_menu_key,tj_trophy_menu_open)<0)
         fprintf(stderr,"[TJ] In-game trophy page unavailable\n");
@@ -2863,6 +2863,30 @@ static void tj_register_trophy_menu(const char* catalog,const char* language)
  * TJ_ASPECT: unset or "auto" follows the display in borderless full screen;
  * "off" leaves the game alone; "W:H" or a number forces that aspect.
  * Addresses are for v1.01. */
+/* TJ_SKIP_TUTORIAL=1 (launcher option): the Survival tutorial stays playable
+ * from the Story list but is no longer forced on a new save.
+ *
+ * The title menu sends the player into stage 15 (the tutorial) while that
+ * stage's entry in the save's stage table is below 2 ("cleared"); see
+ * func_001ACCFC. The table entry is u32 at save + 8 + 4 * 15, and the save
+ * image sits at guest 0x00BCC160 in v1.01. The default-save initialiser and a
+ * save load both rewrite the entry, so this runs once per emulated VBlank. */
+void tj_skip_tutorial_frame()
+{
+    static int enabled = -1;
+    if (enabled < 0) {
+        const char* request = getenv("TJ_SKIP_TUTORIAL");
+        enabled = request && strcmp(request, "1") == 0;
+        if (enabled)
+            fprintf(stderr, "[tj-tutorial] the Survival tutorial is optional (TJ_SKIP_TUTORIAL=1)\n");
+    }
+    if (!enabled) return;
+    constexpr uint32_t tutorial_state_ea = 0x00BCC160u + 8u + 4u * 15u;
+    constexpr uint32_t stage_cleared = 2u;
+    if (vm_read32(tutorial_state_ea) < stage_cleared)
+        vm_write32(tutorial_state_ea, stage_cleared);
+}
+
 static void tj_apply_display_aspect()
 {
     constexpr uint32_t aspect_ea[] = { 0x0035A7D4u, 0x00358B90u };
@@ -2917,8 +2941,8 @@ static void tj_configure_trophies()
         const char* catalog = getenv("LAJUNGLA_TROPHY_CATALOG");
         const char* state = getenv("LAJUNGLA_TROPHY_DIR");
         const char* language = getenv("LAJUNGLA_LANGUAGE");
-        const char* folder = "es";
-        if (language && (!strcmp(language, "en") || !strcmp(language, "fr") || !strcmp(language, "pt")))
+        const char* folder = "en";
+        if (language && (!strcmp(language, "es") || !strcmp(language, "fr") || !strcmp(language, "pt")))
             folder = language;
         const char* vfs = getenv("PS3_VFS_ROOT");
         const char* saves = getenv("PS3_SAVEDATA_ROOT");
@@ -2952,7 +2976,7 @@ int main(int argc, char* argv[])
         const char* state=getenv("LAJUNGLA_TROPHY_DIR");
         if(!lajungla_trophies_configure_view(argv[2],state?state:"savedata/trophies"))
             return EXIT_FAILURE;
-        tj_register_trophy_menu(argv[2],language?language:"es");
+        tj_register_trophy_menu(argv[2],language?language:"en");
         cellPad_overlay_page_key(2);
         extern int tj_rsx_reference_main(const char*);
         return tj_rsx_reference_main(argv[3]);
@@ -2960,7 +2984,7 @@ int main(int argc, char* argv[])
     if (argc == 4 && strcmp(argv[1], "--trophy-popup-preview") == 0) {
         // Visual preview only: never initialize trophy HLE/SDK or write unlocks.
         const char* language = getenv("LAJUNGLA_LANGUAGE");
-        tj_trophy_popup_configure(argv[2], language ? language : "es");
+        tj_trophy_popup_configure(argv[2], language ? language : "en");
         tj_trophy_popup_preview(0);
         extern int tj_rsx_reference_main(const char*);
         return tj_rsx_reference_main(argv[3]);

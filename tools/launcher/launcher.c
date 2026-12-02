@@ -42,14 +42,15 @@
 #define MAXP 1024
 
 enum { ID_RES_720 = 101, ID_RES_2K, ID_WINDOWED, ID_FULLSCREEN, ID_SKIP, ID_PLAY, ID_QUIT, ID_PROMPTS, ID_INSTALL, ID_INSTALL_STATUS, ID_LANGUAGE, ID_DESKTOP, ID_STEAM, ID_TROPHIES,
-       ID_RES_GROUP, ID_SCREEN_GROUP, ID_PROMPTS_LABEL, ID_LANGUAGE_LABEL };
+       ID_RES_GROUP, ID_SCREEN_GROUP, ID_PROMPTS_LABEL, ID_LANGUAGE_LABEL, ID_TUTORIAL };
 
 typedef struct {
     int two_k;       /* 0: 1280x720, 1: 2560x1440 */
     int fullscreen;  /* 0: window, 1: borderless full screen */
     int prompts;    /* 0 PlayStation (default), 1 Xbox, 2 Nintendo, 3 keyboard, 4 auto */
-    int language;   /* 0 Spanish, 1 English, 2 French, 3 Brazilian Portuguese */
+    int language;   /* 0 Spanish, 1 English (default), 2 French, 3 Brazilian Portuguese */
     int skip;        /* 1: start directly next time */
+    int skip_tutorial; /* 1: a new save is not sent into the Survival tutorial */
 } Settings;
 
 static wchar_t g_base[MAXP];
@@ -86,18 +87,18 @@ static int fail(const wchar_t* msg, const wchar_t* path) {
 }
 
 static const wchar_t* prompt_values[] = { L"playstation", L"xbox", L"nintendo", L"keyboard", L"auto" };
-static const wchar_t* prompt_labels[] = { L"PlayStation (original)", L"Xbox", L"Nintendo / Switch", L"Teclado", L"Automático (último dispositivo)" };
+static const wchar_t* prompt_labels[] = { L"PlayStation (original)", L"Xbox", L"Nintendo / Switch", L"Keyboard", L"Automatic (last device used)" };
 static const wchar_t* language_values[] = { L"es", L"en", L"fr", L"pt" };
 static const wchar_t* language_labels[] = { L"Español", L"English", L"Français", L"Português" };
 static int language_setting_index(const wchar_t* value) {
     for (int i = 0; i < 4; ++i) if (_wcsicmp(value, language_values[i]) == 0) return i;
-    return 0;
+    return 1;   /* English */
 }
 
 /* Launcher text in the selected game language: es, en, fr, pt. */
 enum { T_RES, T_RES_720, T_RES_2K, T_SCREEN, T_WINDOW, T_FULL, T_PROMPTS, T_LANGUAGE, T_INSTALL,
        T_SHORTCUT, T_STEAM, T_TROPHIES, T_SKIP, T_PLAY, T_QUIT, T_INSTALLING, T_INSTALL_FAILED,
-       T_INSTALL_OK, T_INSTALL_FAILED_LOG, T_COUNT };
+       T_INSTALL_OK, T_INSTALL_FAILED_LOG, T_TUTORIAL, T_COUNT };
 static const wchar_t* launcher_text[T_COUNT][4] = {
     { L"Resolución", L"Resolution", L"Résolution", L"Resolução" },
     { L"1280 x 720  (original de PS3, más ligera)", L"1280 x 720  (PS3 original, lighter)",
@@ -127,9 +128,13 @@ static const wchar_t* launcher_text[T_COUNT][4] = {
       L"Contenu installé avec succès.", L"Conteúdo instalado com sucesso." },
     { L"La instalación falló. Consulta el log para los detalles.", L"Installation failed. See the log for details.",
       L"L'installation a échoué. Consultez le journal.", L"A instalação falhou. Consulte o log para os detalhes." },
+    { L"Saltar el tutorial de Supervivencia (sigue en Historia)",
+      L"Skip the Survival tutorial (still playable in Story)",
+      L"Passer le tutoriel de Survie (reste jouable en Histoire)",
+      L"Pular o tutorial de Sobrevivência (continua em História)" },
 };
 static const wchar_t* tr(int id) {
-    const int language = g_settings.language >= 0 && g_settings.language < 4 ? g_settings.language : 0;
+    const int language = g_settings.language >= 0 && g_settings.language < 4 ? g_settings.language : 1;
     return id >= 0 && id < T_COUNT ? launcher_text[id][language] : L"";
 }
 
@@ -149,11 +154,12 @@ static void load_settings(void) {
     GetPrivateProfileStringW(L"controls", L"prompt_family", L"playstation", prompts, 32, g_ini);
     g_settings.prompts = prompt_setting_index(prompts);
     wchar_t language[32];
-    GetPrivateProfileStringW(L"language", L"locale", L"es", language, 32, g_ini);
+    GetPrivateProfileStringW(L"language", L"locale", L"en", language, 32, g_ini);
     g_settings.language = language_setting_index(language);
     g_settings.two_k = GetPrivateProfileIntW(L"video", L"resolution_2k", 0, g_ini) != 0;
     g_settings.fullscreen = GetPrivateProfileIntW(L"video", L"fullscreen", 0, g_ini) != 0;
     g_settings.skip = GetPrivateProfileIntW(L"launcher", L"dont_ask", 0, g_ini) != 0;
+    g_settings.skip_tutorial = GetPrivateProfileIntW(L"game", L"skip_tutorial", 0, g_ini) != 0;
 }
 
 static void save_settings(void) {
@@ -162,6 +168,7 @@ static void save_settings(void) {
     WritePrivateProfileStringW(L"video", L"resolution_2k", g_settings.two_k ? L"1" : L"0", g_ini);
     WritePrivateProfileStringW(L"video", L"fullscreen", g_settings.fullscreen ? L"1" : L"0", g_ini);
     WritePrivateProfileStringW(L"launcher", L"dont_ask", g_settings.skip ? L"1" : L"0", g_ini);
+    WritePrivateProfileStringW(L"game", L"skip_tutorial", g_settings.skip_tutorial ? L"1" : L"0", g_ini);
 }
 
 
@@ -217,11 +224,11 @@ static void start_content_install(HWND hwnd) {
         join(wrapper, g_base, wrapper_paths[i]);
         if (exists(wrapper)) break;
     }
-    if (!exists(wrapper)) { fail(L"O instalador de conteúdo não foi encontrado.", wrapper); return; }
+    if (!exists(wrapper)) { fail(L"The content installer was not found.", wrapper); return; }
     wchar_t packages[8192] = {0};
     OPENFILENAMEW open = {0}; open.lStructSize = sizeof open;
     open.hwndOwner = hwnd;
-    open.lpstrTitle = L"Instalar jogo / DLC: selecione seus arquivos PKG";
+    open.lpstrTitle = L"Install game / DLC: select your PKG files";
     open.lpstrFilter = L"Pacotes PlayStation 3 (*.pkg)\0*.pkg\0Todos os arquivos\0*.*\0\0";
     open.lpstrFile = packages;
     open.nMaxFile = sizeof packages / sizeof packages[0];
@@ -230,7 +237,7 @@ static void start_content_install(HWND hwnd) {
     HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     BROWSEINFOW browse = {0};
     browse.hwndOwner = hwnd;
-    browse.lpszTitle = L"Selecione a pasta com as licenças RAP da sua cópia";
+    browse.lpszTitle = L"Select the folder with the RAP licenses of your copy";
     browse.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
     PIDLIST_ABSOLUTE selected = SHBrowseForFolderW(&browse);
     wchar_t licenses[MAXP] = {0};
@@ -240,7 +247,7 @@ static void start_content_install(HWND hwnd) {
     if (!valid) return;
     wchar_t command[32768];
     if (!content_install_command(command, sizeof command / sizeof command[0], wrapper, g_base, packages, licenses)) {
-        fail(L"Os caminhos selecionados são longos demais para iniciar a instalação.", NULL); return;
+        fail(L"The selected paths are too long to start the installation.", NULL); return;
     }
     join(g_install_log, g_base, L"content-setup.log");
     SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
@@ -249,7 +256,7 @@ static void start_content_install(HWND hwnd) {
     if (log == INVALID_HANDLE_VALUE || input == INVALID_HANDLE_VALUE) {
         if (log != INVALID_HANDLE_VALUE) CloseHandle(log);
         if (input != INVALID_HANDLE_VALUE) CloseHandle(input);
-        fail(L"Não foi possível abrir o log da instalação.", g_install_log); return;
+        fail(L"Could not open the installation log.", g_install_log); return;
     }
     STARTUPINFOW si = {0}; si.cb = sizeof si;
     si.dwFlags = STARTF_USESTDHANDLES;
@@ -257,7 +264,7 @@ static void start_content_install(HWND hwnd) {
     PROCESS_INFORMATION process = {0};
     BOOL started = CreateProcessW(NULL, command, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, g_base, &si, &process);
     CloseHandle(log); CloseHandle(input);
-    if (!started) { fail(L"Não foi possível iniciar a instalação.", g_install_log); return; }
+    if (!started) { fail(L"Could not start the installation.", g_install_log); return; }
     CloseHandle(process.hThread);
     g_install_process = process.hProcess;
     EnableWindow(GetDlgItem(hwnd, ID_PLAY), FALSE);
@@ -294,18 +301,18 @@ static int shortcut_selftest(void) {
 }
 static void create_desktop_shortcut(HWND hwnd) {
     HRESULT initialized=CoInitializeEx(NULL,COINIT_APARTMENTTHREADED);
-    if(FAILED(initialized)){fail(L"No se pudo inicializar el acceso directo.",NULL);return;}
+    if(FAILED(initialized)){fail(L"Could not initialise the shortcut.",NULL);return;}
     PWSTR desktop=NULL;IShellLinkW *link=NULL;IPersistFile *file=NULL;
     wchar_t target[MAXP],temporary[MAXP];
     HRESULT hr=SHGetKnownFolderPath(&FOLDERID_Desktop,KF_FLAG_DEFAULT,NULL,&desktop);
-    if(FAILED(hr)||!desktop) {fail(L"No se pudo localizar el escritorio.",NULL);CoUninitialize();return;}
+    if(FAILED(hr)||!desktop) {fail(L"Could not locate the desktop.",NULL);CoUninitialize();return;}
     join(target,desktop,L"Tokyo Jungle.lnk");
     if(exists(target)) {
         CoTaskMemFree(desktop);
-        MessageBoxW(hwnd,L"Ya existe Tokyo Jungle.lnk en el escritorio. Se ha conservado.",L"Tokyo Jungle",MB_OK|MB_ICONINFORMATION);CoUninitialize();return;
+        MessageBoxW(hwnd,L"Tokyo Jungle.lnk already exists on the desktop. It was left as it is.",L"Tokyo Jungle",MB_OK|MB_ICONINFORMATION);CoUninitialize();return;
     }
     if(!GetTempFileNameW(desktop,L"LJG",0,temporary)) {
-        CoTaskMemFree(desktop);fail(L"No se puede escribir en el escritorio.",NULL);CoUninitialize();return;
+        CoTaskMemFree(desktop);fail(L"Cannot write to the desktop.",NULL);CoUninitialize();return;
     }
     CoTaskMemFree(desktop);
     hr=CoCreateInstance(&CLSID_ShellLink,NULL,CLSCTX_INPROC_SERVER,&IID_IShellLinkW,(void**)&link);
@@ -317,22 +324,22 @@ static void create_desktop_shortcut(HWND hwnd) {
     /* No replace flag: preserve a shortcut another process created meanwhile. */
     if(SUCCEEDED(hr)&&!MoveFileExW(temporary,target,MOVEFILE_WRITE_THROUGH))hr=HRESULT_FROM_WIN32(GetLastError());
     DeleteFileW(temporary);
-    if(FAILED(hr))fail(L"No se pudo crear el acceso directo.",target);
-    else MessageBoxW(hwnd,L"Acceso directo creado en el escritorio.",L"Tokyo Jungle",MB_OK|MB_ICONINFORMATION);
+    if(FAILED(hr))fail(L"Could not create the shortcut.",target);
+    else MessageBoxW(hwnd,L"Shortcut created on the desktop.",L"Tokyo Jungle",MB_OK|MB_ICONINFORMATION);
     CoUninitialize();
 }
 static void add_to_steam(HWND hwnd) {
     INT_PTR result=(INT_PTR)ShellExecuteW(hwnd,L"open",L"steam://AddNonSteamGame",NULL,NULL,SW_SHOWNORMAL);
     if(result<=32) {
-        fail(L"No se pudo abrir Steam. Instálalo o ábrelo y usa Juegos > Añadir un producto que no es de Steam.",g_launcher);return;
+        fail(L"Could not open Steam. Install or open it and use Games > Add a Non-Steam Game to My Library.",g_launcher);return;
     }
     wchar_t text[MAXP+900];
     _snwprintf_s(text,_countof(text),_TRUNCATE,
-        L"En Steam, pulsa Buscar y selecciona:\n%ls\n\n"
-        L"Después, Añadir seleccionados. En Propiedades, usa -play como opción de lanzamiento.\n\n"
-        L"Si no aparece el diálogo: Juegos > Añadir un producto que no es de Steam.\n"
-        L"Steam confirma la incorporación; Tokyo Jungle no modifica tu biblioteca directamente.",g_launcher);
-    MessageBoxW(hwnd,text,L"Añadir Tokyo Jungle a Steam",MB_OK|MB_ICONINFORMATION);
+        L"In Steam, press Browse and select:\n%ls\n\n"
+        L"Then press Add Selected Programs. In Properties, use -play as the launch option.\n\n"
+        L"If the dialog does not appear: Games > Add a Non-Steam Game to My Library.\n"
+        L"Steam confirms the addition; Tokyo Jungle does not change your library directly.",g_launcher);
+    MessageBoxW(hwnd,text,L"Add Tokyo Jungle to Steam",MB_OK|MB_ICONINFORMATION);
 }
 static void show_local_trophies(HWND hwnd) {
     wchar_t configured[MAXP],game[MAXP],catalog[2*MAXP],state[2*MAXP],engine[MAXP],exe[MAXP];
@@ -361,7 +368,7 @@ static void relabel_settings(HWND hwnd) {
         { ID_SCREEN_GROUP, T_SCREEN }, { ID_WINDOWED, T_WINDOW }, { ID_FULLSCREEN, T_FULL },
         { ID_PROMPTS_LABEL, T_PROMPTS }, { ID_LANGUAGE_LABEL, T_LANGUAGE }, { ID_INSTALL, T_INSTALL },
         { ID_DESKTOP, T_SHORTCUT }, { ID_STEAM, T_STEAM }, { ID_TROPHIES, T_TROPHIES },
-        { ID_SKIP, T_SKIP }, { ID_PLAY, T_PLAY }, { ID_QUIT, T_QUIT },
+        { ID_TUTORIAL, T_TUTORIAL }, { ID_SKIP, T_SKIP }, { ID_PLAY, T_PLAY }, { ID_QUIT, T_QUIT },
     };
     for (size_t i = 0; i < sizeof ids / sizeof ids[0]; i++) SetDlgItemTextW(hwnd, ids[i][0], tr(ids[i][1]));
 }
@@ -398,15 +405,18 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             14, 387, 312, 30, ID_STEAM);
         add(hwnd, L"BUTTON", tr(T_TROPHIES), BS_PUSHBUTTON | WS_TABSTOP,
             14, 424, 312, 30, ID_TROPHIES);
+        add(hwnd, L"BUTTON", tr(T_TUTORIAL),
+            BS_AUTOCHECKBOX | WS_GROUP | WS_TABSTOP, 14, 463, 316, 22, ID_TUTORIAL);
         add(hwnd, L"BUTTON", tr(T_SKIP),
-            BS_AUTOCHECKBOX | WS_GROUP | WS_TABSTOP, 14, 463, 316, 22, ID_SKIP);
+            BS_AUTOCHECKBOX | WS_TABSTOP, 14, 489, 316, 22, ID_SKIP);
         add(hwnd, L"BUTTON", tr(T_PLAY), BS_DEFPUSHBUTTON | WS_GROUP | WS_TABSTOP,
-            146, 497, 88, 30, ID_PLAY);
-        add(hwnd, L"BUTTON", tr(T_QUIT), BS_PUSHBUTTON | WS_TABSTOP, 240, 497, 88, 30, ID_QUIT);
+            146, 523, 88, 30, ID_PLAY);
+        add(hwnd, L"BUTTON", tr(T_QUIT), BS_PUSHBUTTON | WS_TABSTOP, 240, 523, 88, 30, ID_QUIT);
         CheckRadioButton(hwnd, ID_RES_720, ID_RES_2K, g_settings.two_k ? ID_RES_2K : ID_RES_720);
         CheckRadioButton(hwnd, ID_WINDOWED, ID_FULLSCREEN,
                          g_settings.fullscreen ? ID_FULLSCREEN : ID_WINDOWED);
         CheckDlgButton(hwnd, ID_SKIP, g_settings.skip ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(hwnd, ID_TUTORIAL, g_settings.skip_tutorial ? BST_CHECKED : BST_UNCHECKED);
         SetFocus(GetDlgItem(hwnd, ID_PLAY));
         return 0;
     }
@@ -440,8 +450,9 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             const LRESULT selected = SendDlgItemMessageW(hwnd, ID_PROMPTS, CB_GETCURSEL, 0, 0);
             g_settings.prompts = (selected >= 0 && selected < 5) ? (int)selected : 0;
             const LRESULT language = SendDlgItemMessageW(hwnd, ID_LANGUAGE, CB_GETCURSEL, 0, 0);
-            g_settings.language = (language >= 0 && language < 4) ? (int)language : 0;
+            g_settings.language = (language >= 0 && language < 4) ? (int)language : 1;
             g_settings.skip = IsDlgButtonChecked(hwnd, ID_SKIP) == BST_CHECKED;
+            g_settings.skip_tutorial = IsDlgButtonChecked(hwnd, ID_TUTORIAL) == BST_CHECKED;
             g_play = 1;
             DestroyWindow(hwnd);
         } else if (LOWORD(wp) == ID_QUIT || LOWORD(wp) == IDCANCEL) {
@@ -451,7 +462,7 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_CLOSE:
         if (g_install_process) {
-            MessageBoxW(hwnd,L"Espera a que termine la instalación antes de cerrar.",L"Tokyo Jungle",MB_OK|MB_ICONINFORMATION);
+            MessageBoxW(hwnd,L"Wait for the installation to finish before closing.",L"Tokyo Jungle",MB_OK|MB_ICONINFORMATION);
             return 0;
         }
         DestroyWindow(hwnd);
@@ -480,7 +491,7 @@ static int show_settings(HINSTANCE inst) {
     RegisterClassW(&wc);
 
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    RECT r = {0, 0, 340, 541};
+    RECT r = {0, 0, 340, 567};
     AdjustWindowRect(&r, style, FALSE);
     const int w = r.right - r.left, h = r.bottom - r.top;
     HWND hwnd = CreateWindowW(wc.lpszClassName, L"Tokyo Jungle", style,
@@ -578,7 +589,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
             if (lajungla_trophy_selftest()) return 13;
             if (shortcut_selftest()) return 14;
             for (int j = 0; j < 4; ++j) if (language_setting_index(language_values[j]) != j) return 11;
-            if (language_setting_index(L"invalid") != 0 || language_setting_index(L"FR") != 2) return 12;
+            if (language_setting_index(L"invalid") != 1 || language_setting_index(L"FR") != 2) return 12;
             return 0;
         }
     }
@@ -618,12 +629,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
         }
     }
     if (!found)
-        return fail(L"Não encontrei o jogo (tokyojungle.exe) em engine\\ ou build\\tokyojungle\\ ao lado deste launcher.", g_base);
+        return fail(L"The game (tokyojungle.exe) was not found in engine\\ or build\\tokyojungle\\ next to this launcher.", g_base);
 
     join(tmp, engine, L"input\\EBOOT.ELF");
-    if (!exists(tmp)) return fail(L"Falta o EBOOT.ELF descriptografado:", tmp);
+    if (!exists(tmp)) return fail(L"The decrypted EBOOT.ELF is missing:", tmp);
     join(tmp, engine, L"input\\PARAM.SFO");
-    if (!exists(tmp)) return fail(L"Falta o PARAM.SFO:", tmp);
+    if (!exists(tmp)) return fail(L"PARAM.SFO is missing:", tmp);
 
     /* Game folder: --game, else [paths] game= in launcher.ini (written by
      * BUILD.bat; a name next to this launcher or a full path), NPUA80523 by default. */
@@ -638,7 +649,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
     if (is_absolute(game_dir)) wcscpy(game, game_dir);
     else join(game, g_base, game_dir);
     join(tmp, game, L"USRDIR");
-    if (!exists(tmp)) return fail(L"Falta a pasta do jogo extraído (NPUA80523 com USRDIR dentro):", game);
+    if (!exists(tmp)) return fail(L"The extracted game folder is missing (NPUA80523 with USRDIR inside):", game);
 
     wchar_t saves[MAXP], cache[MAXP], controls[MAXP], logs[MAXP], out_log[MAXP], err_log[MAXP];
     join(saves, engine, L"savedata");
@@ -693,6 +704,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
     }
     if (g_settings.fullscreen)
         SetEnvironmentVariableW(L"TJ_WINDOW_MODE", L"borderless");
+    if (g_settings.skip_tutorial)
+        SetEnvironmentVariableW(L"TJ_SKIP_TUTORIAL", L"1");
+    /* Optional launcher.ini overrides with no control in the dialog:
+     *   [video] aspect=21:9          camera aspect (default: the primary monitor in full screen)
+     *   [experiments] vblank_hz=120  emulated refresh rate; the game was written for 60 */
+    wchar_t override_value[32];
+    GetPrivateProfileStringW(L"video", L"aspect", L"", override_value, 32, g_ini);
+    if (override_value[0]) SetEnvironmentVariableW(L"TJ_ASPECT", override_value);
+    GetPrivateProfileStringW(L"experiments", L"vblank_hz", L"", override_value, 32, g_ini);
+    if (override_value[0]) SetEnvironmentVariableW(L"TJ_VBLANK_HZ", override_value);
 
     /* Start the game with the engine folder as working directory and wait. */
     wchar_t cmd[MAXP + 4];
@@ -701,7 +722,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
     PROCESS_INFORMATION pi;
     /* stdout/stderr already go to the logs folder (TJ_STDOUT_FILE/TJ_STDERR_FILE): no console window. */
     if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, engine, &si, &pi))
-        return fail(L"Não consegui iniciar o jogo:", exe);
+        return fail(L"Could not start the game:", exe);
     WaitForSingleObject(pi.hProcess, INFINITE);
     DWORD code = 0;
     GetExitCodeProcess(pi.hProcess, &code);
@@ -716,8 +737,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
         swprintf(text, MAXP + 768,
                  L"Tokyo Jungle closed unexpectedly (error 0x%08lX).\n\n"
                  L"To report it, attach stderr.log, stdout.log and any crash-*.dmp from:\n%ls\n\n"
-                 L"O jogo fechou inesperadamente. Para reportar, anexe esses arquivos da pasta acima.\n\n"
-                 L"Open the logs folder? / Abrir a pasta?",
+                 L"Open the logs folder?",
                  (unsigned long)code, logs);
         if (MessageBoxW(NULL, text, L"Tokyo Jungle", MB_YESNO | MB_ICONERROR) == IDYES) {
             wchar_t open[MAXP + 32];

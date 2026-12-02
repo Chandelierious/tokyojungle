@@ -18,7 +18,7 @@ namespace {
 std::array<lajungla_trophy_view, 13> rows{};
 int selected = 0, earned = 0, snapshotStatus = 0, top = 0, visible = 13;
 bool opened = false, dirty = true;
-std::string catalog, language = "es";
+std::string catalog, language = "en";
 unsigned lastW = 0, lastH = 0;
 std::vector<unsigned char> badge;
 int badgeId = -1;
@@ -34,10 +34,10 @@ std::wstring wide(const char *s) {
 }
 const wchar_t *local(const wchar_t *es, const wchar_t *en, const wchar_t *fr,
                      const wchar_t *pt) {
-  return language == "en"   ? en
+  return language == "es"   ? es
          : language == "fr" ? fr
          : language == "pt" ? pt
-                            : es;
+                            : en;
 }
 std::wstring displayName(const lajungla_trophy_view &r) {
   return r.hidden && !r.unlocked ? local(L"Trofeo secreto", L"Secret trophy",
@@ -173,7 +173,7 @@ struct Canvas {
 } // namespace
 extern "C" void tj_trophy_menu_configure(const char *p, const char *l) {
   catalog = p ? p : "";
-  language = l ? l : "es";
+  language = l ? l : "en";
   rows = {};
   badge.clear();
   badgeId = -1;

@@ -25,7 +25,7 @@ struct Event {
 std::mutex mutex;
 std::deque<Event> queue;
 uint32_t seen = 0;
-std::string catalog, language = "es";
+std::string catalog, language = "en";
 std::array<std::string, 13> previewNames{};
 Event active{};
 bool showing = false;
@@ -37,7 +37,7 @@ std::wstring wide(const std::string &s) {
   int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(),
                               (int)s.size(), nullptr, 0);
   if (!n)
-    return L"Trofeo";
+    return L"Trophy";
   std::wstring r(n, 0);
   MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), r.data(), n);
   return r;
@@ -192,10 +192,10 @@ void compose(const Event &e, const std::string &path, const std::string &lang) {
       pixel(x, y, 20, 22, 24, 70);
   if (!icon(path, e.id))
     cup(18, 18, 60, e.id);
-  std::wstring earned = lang == "en"   ? L"You have earned a trophy."
+  std::wstring earned = lang == "es"   ? L"Has ganado un trofeo."
                         : lang == "fr" ? L"Vous avez gagné un trophée."
                         : lang == "pt" ? L"Você ganhou um troféu."
-                                       : L"Has ganado un trofeo.";
+                                       : L"You have earned a trophy.";
   text(earned, 96, 17, 279, 29, 17);
   cup(94, 49, 23, e.id);
   text(wide(e.name), 122, 46, 251, 30, 17);
@@ -264,7 +264,7 @@ extern "C" void tj_trophy_popup_configure(const char *path, const char *lang) {
   }
   std::lock_guard lock(mutex);
   catalog = path ? path : "";
-  language = lang ? lang : "es";
+  language = lang ? lang : "en";
   previewNames = std::move(names);
 }
 extern "C" void tj_trophy_popup_preview(uint32_t id) {
