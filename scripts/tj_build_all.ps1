@@ -45,35 +45,35 @@ function Say($text, [double]$at = -1) {
 }
 function Fail($text) {
     Write-Host ''
-    Write-Host "ERRO: $text" -ForegroundColor Red
-    Write-Host "Detalhes em: $Log"
-    Add-Content -LiteralPath $Log -Value "ERRO: $text"
-    Say-Progress -1 "ERRO: $text"
+    Write-Host "ERROR: $text" -ForegroundColor Red
+    Write-Host "Details in: $Log"
+    Add-Content -LiteralPath $Log -Value "ERROR: $text"
+    Say-Progress -1 "ERROR: $text"
     exit 1
 }
 # Validate cached inputs as well as fresh RPCS3 output: the generated hooks
 # and an existing executable are specific to this exact original ELF.
 function Assert-ExpectedElf([string]$Path, [string]$ExpectedSha) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
-        Fail 'EBOOT.ELF ausente ou invalido; prepare novamente a sua copia do jogo'
+        Fail 'EBOOT.ELF is missing or invalid; prepare your copy of the game again'
     }
     try { $actual = (Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop).Hash }
-    catch { Fail 'nao foi possivel verificar o EBOOT.ELF'; return }
+    catch { Fail 'could not verify EBOOT.ELF'; return }
     if ($actual -ne $ExpectedSha) {
-        Fail 'EBOOT descriptografado diferente do esperado (versao do jogo diferente ou arquivo corrompido?)'
+        Fail 'the decrypted EBOOT is not the expected one: this build needs Tokyo Jungle NPUA80523 with update v1.01 (other game version, or a corrupted file?)'
     }
 }
 # Run a native command, log everything, stop on failure.
 function Run($what, [scriptblock]$cmd) {
     & $cmd *>&1 | ForEach-Object { "$_" } | Add-Content -LiteralPath $Log
-    if ($LASTEXITCODE) { Fail "$what (codigo $LASTEXITCODE)" }
+    if ($LASTEXITCODE) { Fail "$what (exit code $LASTEXITCODE)" }
 }
 function Refresh-Path {
     $env:PATH = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
                 [Environment]::GetEnvironmentVariable('Path', 'User')
 }
 function Winget-Install($id, $extra) {
-    Say "Instalando $id (winget)"
+    Say "Installing $id (winget)"
     $wargs = @('install', '-e', '--id', $id, '--silent', '--accept-package-agreements',
               '--accept-source-agreements', '--disable-interactivity') + $extra
     & winget @wargs *>&1 | ForEach-Object { "$_" } | Add-Content -LiteralPath $Log
@@ -97,32 +97,32 @@ function Find-WingetExe($pattern, $exe) {
 "Tokyo Jungle build $(Get-Date -Format s)" | Set-Content -LiteralPath $Log
 
 # --- 0. Inputs ------------------------------------------------------------------
-Say 'Procurando a pasta do jogo e o arquivo .rap' 0.01
+Say 'Looking for the game folder and the .rap file' 0.01
 if ($GameFolder) {
     $game = Get-Item -LiteralPath $GameFolder -ErrorAction SilentlyContinue
     if (-not $game -or -not (Test-Path -LiteralPath (Join-Path $game.FullName 'USRDIR\EBOOT.BIN')) -or
         -not (Test-Path -LiteralPath (Join-Path $game.FullName 'PARAM.SFO'))) {
-        Fail "a pasta $GameFolder nao tem USRDIR\EBOOT.BIN e PARAM.SFO"
+        Fail "the folder $GameFolder has no USRDIR\EBOOT.BIN and PARAM.SFO"
     }
 } else {
     $game = Get-ChildItem -LiteralPath $Root -Directory |
         Where-Object { (Test-Path (Join-Path $_.FullName 'USRDIR\EBOOT.BIN')) -and
                        (Test-Path (Join-Path $_.FullName 'PARAM.SFO')) } | Select-Object -First 1
-    if (-not $game) { Fail "nenhuma pasta com USRDIR\EBOOT.BIN e PARAM.SFO em $Root" }
+    if (-not $game) { Fail "no folder with USRDIR\EBOOT.BIN and PARAM.SFO in $Root" }
 }
 $sfo = [IO.File]::ReadAllBytes((Join-Path $game.FullName 'PARAM.SFO'))
 if (-not ([Text.Encoding]::ASCII.GetString($sfo)).Contains('NPUA80523')) {
-    Fail "a pasta $($game.Name) nao e o Tokyo Jungle NPUA80523"
+    Fail "the folder $($game.Name) is not Tokyo Jungle NPUA80523"
 }
 # The license: next to BUILD.bat, else in the game folder or next to it.
 $rap = @($Root, $game.FullName, (Split-Path $game.FullName)) | Select-Object -Unique |
     ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter '*.rap' -ErrorAction SilentlyContinue } |
     Select-Object -First 1
-if (-not $rap) { Fail "falta o arquivo .rap em $Root ou na pasta do jogo (UP9000-NPUA80523_00-TOKYOJUNGLE00001.rap)" }
-Write-Host "    jogo: $($game.Name)   licenca: $($rap.Name)"
+if (-not $rap) { Fail "the .rap file is missing from $Root and from the game folder (UP9000-NPUA80523_00-TOKYOJUNGLE00001.rap)" }
+Write-Host "    game: $($game.Name)   license: $($rap.Name)"
 
 # --- 1. Tools ---------------------------------------------------------------------
-Say 'Conferindo ferramentas (Python, CMake, Ninja, LLVM, Visual Studio Build Tools, FFmpeg)' 0.03
+Say 'Checking tools (Python, CMake, Ninja, LLVM, Visual Studio Build Tools, FFmpeg)' 0.03
 Refresh-Path
 $py = $null
 foreach ($c in @("$env:LOCALAPPDATA\Programs\Python\Python311\python.exe",
@@ -130,7 +130,7 @@ foreach ($c in @("$env:LOCALAPPDATA\Programs\Python\Python311\python.exe",
 if (-not $py) {
     Winget-Install 'Python.Python.3.11' @()
     $py = "$env:LOCALAPPDATA\Programs\Python\Python311\python.exe"
-    if (-not (Test-Path $py)) { Fail 'Python 3.11 nao foi instalado' }
+    if (-not (Test-Path $py)) { Fail 'Python 3.11 was not installed' }
 }
 # Recent winget releases of CMake are a portable zip under WinGet\Packages,
 # not an MSI under Program Files: accept either.
@@ -150,16 +150,16 @@ if (Test-Path $vswhere) {
     $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 }
 if (-not $vs) {
-    Write-Host '    Visual Studio Build Tools: o instalador pode pedir permissao de administrador.'
+    Write-Host '    Visual Studio Build Tools: the installer may ask for administrator permission.'
     Winget-Install 'Microsoft.VisualStudio.2022.BuildTools' @('--override',
         '--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended')
     $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-    if (-not $vs) { Fail 'Visual Studio Build Tools (C++) nao foi instalado' }
+    if (-not $vs) { Fail 'Visual Studio Build Tools (C++) was not installed' }
 }
 $ffmpeg = Find-WingetExe 'Gyan.FFmpeg*' 'ffmpeg.exe'
 if (-not $ffmpeg) { Winget-Install 'Gyan.FFmpeg' @(); $ffmpeg = Find-WingetExe 'Gyan.FFmpeg*' 'ffmpeg.exe' }
 foreach ($t in @($cmake, "$env:ProgramFiles\LLVM\bin\clang-cl.exe", $ninja, $ffmpeg)) {
-    if (-not $t -or -not (Test-Path $t)) { Fail "ferramenta faltando: $t" }
+    if (-not $t -or -not (Test-Path $t)) { Fail "missing tool: $t" }
 }
 $env:PATH = "$(Split-Path $ninja);$(Split-Path $cmake);$env:ProgramFiles\LLVM\bin;" +
             "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer;$env:PATH"
@@ -201,22 +201,22 @@ $needElf = (-not (Test-Path -LiteralPath $cachedElf)) -or
     ((Get-FileHash -LiteralPath $cachedElf -Algorithm SHA256).Hash -ne $ElfSha)
 $needEdat = (Get-Item -LiteralPath $edat).Length -ne 22   # the decrypted tj.edat is 22 bytes
 if ($needElf -or $needEdat) {
-    Say 'Descriptografando o jogo com a sua licenca (RPCS3)' 0.15
+    Say 'Decrypting the game with your license (RPCS3)' 0.15
     if (-not $Rpcs3) {
         foreach ($c in @('C:\Emulator\PS3\rpcs3.exe', "$env:ProgramFiles\RPCS3\rpcs3.exe",
                          (Join-Path $Work 'rpcs3\rpcs3.exe'))) { if (Test-Path $c) { $Rpcs3 = $c; break } }
     }
     if (-not $Rpcs3) {
-        Write-Host '    Baixando o RPCS3 portatil (github.com/RPCS3/rpcs3-binaries-win)'
+        Write-Host '    Downloading portable RPCS3 (github.com/RPCS3/rpcs3-binaries-win)'
         $rel = curl.exe -sL https://api.github.com/repos/RPCS3/rpcs3-binaries-win/releases/latest | ConvertFrom-Json
         $asset = $rel.assets | Where-Object { $_.name -like '*_win64_msvc.7z' } | Select-Object -First 1
         $hash = $rel.assets | Where-Object { $_.name -like '*_win64_msvc.7z.sha256' } | Select-Object -First 1
-        if (-not $asset) { Fail 'nao achei o download do RPCS3' }
+        if (-not $asset) { Fail 'could not find the RPCS3 download' }
         $archive = Join-Path $Work 'rpcs3.7z'
         Run 'download RPCS3' { curl.exe -sL -o $archive $asset.browser_download_url }
         if ($hash) {
             $want = ((curl.exe -sL $hash.browser_download_url) -split '\s+')[0].ToUpper()
-            if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $want) { Fail 'download do RPCS3 corrompido (SHA-256)' }
+            if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $want) { Fail 'the RPCS3 download is corrupted (SHA-256)' }
         }
         $dir = Join-Path $Work 'rpcs3'
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
@@ -226,7 +226,7 @@ if ($needElf -or $needEdat) {
         if ($LASTEXITCODE -or -not (Test-Path (Join-Path $dir 'rpcs3.exe'))) {
             $sevenZip = Find-7Zip
             if (-not $sevenZip) { Winget-Install '7zip.7zip' @(); $sevenZip = Find-7Zip }
-            if (-not $sevenZip) { Fail 'nao consegui extrair o RPCS3: instale o 7-Zip (https://7-zip.org) e rode o BUILD.bat de novo' }
+            if (-not $sevenZip) { Fail 'could not extract RPCS3: install 7-Zip (https://7-zip.org) and run BUILD.bat again' }
             Run 'extrair RPCS3 (7-Zip)' { & $sevenZip x -y "-o$dir" $archive }
         }
         $Rpcs3 = Join-Path $dir 'rpcs3.exe'
@@ -243,11 +243,11 @@ if ($needElf -or $needEdat) {
             -ArgumentList @('--headless', '--decrypt', "`"$Dec\$f`"") | Out-Null
     }
     $elf = Join-Path $Dec 'EBOOT.elf'
-    if (-not (Test-Path $elf)) { Fail 'o RPCS3 nao descriptografou o EBOOT (o .rap e deste jogo?)' }
+    if (-not (Test-Path $elf)) { Fail 'RPCS3 did not decrypt the EBOOT (is the .rap for this game?)' }
     Assert-ExpectedElf $elf $ElfSha
     Copy-Item $elf (Join-Path $InDir 'EBOOT.ELF') -Force
     $plain = Join-Path $Dec 'tj.edat.unedat'
-    if (-not (Test-Path $plain)) { Fail 'o RPCS3 nao descriptografou o tj.edat' }
+    if (-not (Test-Path $plain)) { Fail 'RPCS3 did not decrypt tj.edat' }
     if (-not (Test-Path -LiteralPath $edatBackup)) { Copy-Item -LiteralPath $edat $edatBackup }
     Copy-Item $plain -Destination $edat -Force   # the runtime reads a plain tj.edat directly
 }
@@ -270,20 +270,20 @@ $BuildStamp = "$($Head.Trim()) $PatchStamp $ElfSha"
 $stale = (Read-Stamp $BuiltMark) -ne $BuildStamp
 Push-Location $Repo
 if ($Rebuild -or $stale -or -not (Test-Path $Exe)) {
-    if ($stale -and (Test-Path $Exe)) { Say 'Codigo novo baixado: o jogo vai ser recompilado' }
+    if ($stale -and (Test-Path $Exe)) { Say 'New code downloaded: the game will be recompiled' }
     # A failed build must not leave the old exe to be copied as if it were new.
     if (Test-Path $BuiltMark) { Remove-Item -Force $BuiltMark }
     if (Test-Path $Exe) { Remove-Item -Force $Exe }
-    Say 'Convertendo o codigo do PS3 (PPU) -- alguns minutos' 0.25
+    Say 'Converting the PS3 code (PPU) -- a few minutes' 0.25
     if (Test-Path 'generated') { Remove-Item -Recurse -Force 'generated' }
     Run 'analyze.py' { & $py scripts\analyze.py }
     Run 'fix_import_slots.py' { & $py scripts\fix_import_slots.py }
     Run 'tj_split_fixups.py' { & $py scripts\tj_split_fixups.py }
-    Say 'Convertendo os 18 blocos SPU' 0.35
+    Say 'Converting the 18 SPU programs' 0.35
     Run 'tj_extract_spu_images.py' { & $py scripts\tj_extract_spu_images.py }
     Run 'tj_lift_spu.py' { & $py scripts\tj_lift_spu.py }
     Run 'fuse_spu_loops.py' { & $py -I scripts\fuse_spu_loops.py --apply }
-    Say 'Compilando o jogo -- pode levar de 20 a 60 minutos' 0.4
+    Say 'Compiling the game -- this can take 20 to 60 minutes' 0.4
     Run 'cmake configure' { cmake -B build-clang -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl }
     if ($Progress) {
         # Ninja's "[n/total]" lines become progress from 0.4 to 0.95.
@@ -291,19 +291,19 @@ if ($Rebuild -or $stale -or -not (Test-Path $Exe)) {
             $line = "$_"
             if ($line -match '^\[(\d+)/(\d+)\]') {
                 $p = [Math]::Round(0.4 + 0.55 * [int]$matches[1] / [int]$matches[2], 2)
-                if ($p -gt $script:At) { Say-Progress $p "Compilando o jogo ($($matches[1])/$($matches[2]))" }
+                if ($p -gt $script:At) { Say-Progress $p "Compiling the game ($($matches[1])/$($matches[2]))" }
             }
             $line
         } | Add-Content -LiteralPath $Log
-        if ($LASTEXITCODE) { Fail "cmake build (codigo $LASTEXITCODE)" }
+        if ($LASTEXITCODE) { Fail "cmake build (exit code $LASTEXITCODE)" }
     } else {
         Run 'cmake build' { cmake --build build-clang }
     }
 }
-if (-not (Test-Path $Exe)) { Fail 'a compilacao nao gerou o tokyojungle.exe' }
+if (-not (Test-Path $Exe)) { Fail 'the build did not produce tokyojungle.exe' }
 Set-Content -LiteralPath $BuiltMark -Value $BuildStamp -Encoding ASCII
 
-Say 'Compilando o launcher' 0.96
+Say 'Compiling the launcher' 0.96
 $launcherSrc = Join-Path $Repo 'tools\launcher\launcher.c'
 $launcherExe = Join-Path $Work 'TokyoJungle.exe'
 $launcherRc = Join-Path $Work 'launcher-icon.rc'
@@ -321,7 +321,7 @@ Run 'launcher link' { clang-cl /nologo /MT $launcherObj $viewerObj $jsonObj $lau
 Pop-Location
 
 # --- 5. Assemble ---------------------------------------------------------------------------
-Say 'Montando a pasta final' 0.98
+Say 'Assembling the final folder' 0.98
 $Engine = Join-Path $Root 'engine'
 New-Item -ItemType Directory -Force -Path (Join-Path $Engine 'input') | Out-Null
 Copy-Item $Exe $Engine -Force
@@ -365,7 +365,7 @@ else {
 }
 
 Write-Host ''
-Write-Host 'PRONTO! Abra o TokyoJungle.exe para jogar.' -ForegroundColor Green
-Write-Host "A pasta $Work pode ser apagada (ocupa espaco; so serve para recompilar)."
-Say-Progress 1 'Pronto'
+Write-Host 'DONE! Open TokyoJungle.exe to play.' -ForegroundColor Green
+Write-Host "The folder $Work can be deleted (it takes space; it is only needed to recompile)."
+Say-Progress 1 'Done'
 exit 0

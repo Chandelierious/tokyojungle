@@ -2847,6 +2847,71 @@ static void tj_register_trophy_menu(const char* catalog,const char* language)
                                     tj_trophy_menu_key,tj_trophy_menu_open)<0)
         fprintf(stderr,"[TJ] In-game trophy page unavailable\n");
 }
+/* Ultrawide and other non-16:9 displays.
+ *
+ * The game builds its perspective matrices from one aspect constant read from
+ * the TOC: 16/9, with 4/3 beside it for SD output. func_001F47AC, the camera's
+ * projection builder, is the only reader of the first copy and func_00199B70,
+ * a fixed-FOV projection, the only reader of the second.
+ *
+ * Borderless full screen stretches the 16:9 frame over the whole display.
+ * Giving the camera the display's aspect makes the game draw a wider view
+ * squeezed into that same frame, so the stretch restores its proportions.
+ * Anything not drawn through these matrices (HUD, menus, text, movies) is
+ * still stretched.
+ *
+ * TJ_ASPECT: unset or "auto" follows the display in borderless full screen;
+ * "off" leaves the game alone; "W:H" or a number forces that aspect.
+ * Addresses are for v1.01. */
+static void tj_apply_display_aspect()
+{
+    constexpr uint32_t aspect_ea[] = { 0x0035A7D4u, 0x00358B90u };
+    constexpr uint32_t sixteen_by_nine = 0x3FE38E39u;
+    const char* request = getenv("TJ_ASPECT");
+    double aspect = 0.0;
+    if (request && *request && strcmp(request, "auto") != 0) {
+        if (strcmp(request, "off") == 0) return;
+        char* end = nullptr;
+        const double first = strtod(request, &end);
+        if (end && *end == ':') {
+            const double second = strtod(end + 1, &end);
+            aspect = (second > 0.0 && end && !*end) ? first / second : 0.0;
+        } else {
+            aspect = (end && !*end) ? first : 0.0;
+        }
+        if (!(aspect >= 1.0 && aspect <= 4.0)) {
+            fprintf(stderr, "[tj-aspect] TJ_ASPECT='%s' ignored (use W:H or a number from 1 to 4)\n", request);
+            return;
+        }
+    } else {
+        const char* mode = getenv("TJ_WINDOW_MODE");
+        if (!mode || strcmp(mode, "borderless") != 0) return;
+        /* The same display the backend's borderless window covers. */
+        POINT origin = {0, 0};
+        MONITORINFO info = {};
+        info.cbSize = sizeof(info);
+        HMONITOR monitor = MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY);
+        if (!monitor || !GetMonitorInfoA(monitor, &info)) return;
+        const long width = info.rcMonitor.right - info.rcMonitor.left;
+        const long height = info.rcMonitor.bottom - info.rcMonitor.top;
+        if (width <= 0 || height <= 0) return;
+        aspect = (double)width / (double)height;
+    }
+    const double native = 16.0 / 9.0;
+    if (aspect > native * 0.99 && aspect < native * 1.01) return;
+    for (uint32_t ea : aspect_ea) {
+        if (vm_read32(ea) != sixteen_by_nine) {
+            fprintf(stderr, "[tj-aspect] 0x%08X does not hold 16/9; camera left at 16:9\n", ea);
+            return;
+        }
+    }
+    const float value = (float)aspect;
+    uint32_t bits = 0;
+    memcpy(&bits, &value, sizeof(bits));
+    for (uint32_t ea : aspect_ea) vm_write32(ea, bits);
+    fprintf(stderr, "[tj-aspect] camera aspect %.4f (16:9 is 1.7778)\n", aspect);
+}
+
 static void tj_configure_trophies()
 {
         const char* catalog = getenv("LAJUNGLA_TROPHY_CATALOG");
@@ -3074,6 +3139,7 @@ int main(int argc, char* argv[])
     printf("[TJ] Code: 0x%08X (%.1f MB), Data: 0x%08X (%.1f KB + %.1f MB BSS)\n",
            elf.code_base, elf.code_size / (1024.0 * 1024.0),
            elf.data_base, elf.data_size / 1024.0, elf.bss_size / (1024.0 * 1024.0));
+    tj_apply_display_aspect();
 
     // 2b. Resolve import table (populate PLT function descriptors)
     // Populate ps3recomp's NID -> handler registry (src/gen/ppu_hle_nids.cpp,
