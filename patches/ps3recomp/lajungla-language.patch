@@ -1,0 +1,29 @@
+diff --git a/libs/system/cellSysutil.c b/libs/system/cellSysutil.c
+index 9271c1c..1d917e9 100644
+--- a/libs/system/cellSysutil.c
++++ b/libs/system/cellSysutil.c
+@@ -11,6 +11,7 @@
+ #include <stdio.h>
+ #include <string.h>
+ #include <stdint.h>
++#include <stdlib.h>
+ 
+ /* Guest-memory stores — out-params from the recompiled title are guest VM
+  * addresses, not host pointers. */
+@@ -173,7 +174,15 @@ s32 cellSysutilGetSystemParamInt(s32 id, s32* value)
+     s32 v = 0;
+     switch (id) {
+     case CELL_SYSUTIL_SYSTEMPARAM_ID_LANG:
+-        v = CELL_SYSUTIL_LANG_ENGLISH_US;
++        {
++            /* LAJUNGLA_LANGUAGE is set by the launcher from launcher.ini.
++             * Unset keeps the original English default. */
++            const char* lang = getenv("LAJUNGLA_LANGUAGE");
++            v = CELL_SYSUTIL_LANG_ENGLISH_US;
++            if (lang && !strcmp(lang, "es")) v = CELL_SYSUTIL_LANG_SPANISH;
++            else if (lang && !strcmp(lang, "fr")) v = CELL_SYSUTIL_LANG_FRENCH;
++            else if (lang && !strcmp(lang, "pt")) v = CELL_SYSUTIL_LANG_PORTUGUESE_BR;
++        }
+         break;
+     case CELL_SYSUTIL_SYSTEMPARAM_ID_ENTER_BUTTON_ASSIGN:
+         v = CELL_SYSUTIL_ENTER_BUTTON_ASSIGN_CROSS;

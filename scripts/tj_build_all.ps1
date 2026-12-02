@@ -51,6 +51,18 @@ function Fail($text) {
     Say-Progress -1 "ERRO: $text"
     exit 1
 }
+# Validate cached inputs as well as fresh RPCS3 output: the generated hooks
+# and an existing executable are specific to this exact original ELF.
+function Assert-ExpectedElf([string]$Path, [string]$ExpectedSha) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        Fail 'EBOOT.ELF ausente ou invalido; prepare novamente a sua copia do jogo'
+    }
+    try { $actual = (Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop).Hash }
+    catch { Fail 'nao foi possivel verificar o EBOOT.ELF'; return }
+    if ($actual -ne $ExpectedSha) {
+        Fail 'EBOOT descriptografado diferente do esperado (versao do jogo diferente ou arquivo corrompido?)'
+    }
+}
 # Run a native command, log everything, stop on failure.
 function Run($what, [scriptblock]$cmd) {
     & $cmd *>&1 | ForEach-Object { "$_" } | Add-Content -LiteralPath $Log
@@ -120,7 +132,15 @@ if (-not $py) {
     $py = "$env:LOCALAPPDATA\Programs\Python\Python311\python.exe"
     if (-not (Test-Path $py)) { Fail 'Python 3.11 nao foi instalado' }
 }
-if (-not (Test-Path "$env:ProgramFiles\CMake\bin\cmake.exe")) { Winget-Install 'Kitware.CMake' @() }
+# Recent winget releases of CMake are a portable zip under WinGet\Packages,
+# not an MSI under Program Files: accept either.
+function Find-CMake {
+    $c = "$env:ProgramFiles\CMake\bin\cmake.exe"
+    if (Test-Path $c) { return $c }
+    return Find-WingetExe 'Kitware.CMake*' 'cmake.exe'
+}
+$cmake = Find-CMake
+if (-not $cmake) { Winget-Install 'Kitware.CMake' @(); $cmake = Find-CMake }
 if (-not (Test-Path "$env:ProgramFiles\LLVM\bin\clang-cl.exe")) { Winget-Install 'LLVM.LLVM' @() }
 $ninja = Find-WingetExe 'Ninja-build.Ninja*' 'ninja.exe'
 if (-not $ninja) { Winget-Install 'Ninja-build.Ninja' @(); $ninja = Find-WingetExe 'Ninja-build.Ninja*' 'ninja.exe' }
@@ -138,10 +158,10 @@ if (-not $vs) {
 }
 $ffmpeg = Find-WingetExe 'Gyan.FFmpeg*' 'ffmpeg.exe'
 if (-not $ffmpeg) { Winget-Install 'Gyan.FFmpeg' @(); $ffmpeg = Find-WingetExe 'Gyan.FFmpeg*' 'ffmpeg.exe' }
-foreach ($t in @("$env:ProgramFiles\CMake\bin\cmake.exe", "$env:ProgramFiles\LLVM\bin\clang-cl.exe", $ninja, $ffmpeg)) {
+foreach ($t in @($cmake, "$env:ProgramFiles\LLVM\bin\clang-cl.exe", $ninja, $ffmpeg)) {
     if (-not $t -or -not (Test-Path $t)) { Fail "ferramenta faltando: $t" }
 }
-$env:PATH = "$(Split-Path $ninja);$env:ProgramFiles\CMake\bin;$env:ProgramFiles\LLVM\bin;" +
+$env:PATH = "$(Split-Path $ninja);$(Split-Path $cmake);$env:ProgramFiles\LLVM\bin;" +
             "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer;$env:PATH"
 # MSVC headers/libs for clang-cl
 cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
@@ -159,28 +179,16 @@ function Read-Stamp($path) {
     if (-not $text) { return '' }     # old builds left an empty .tj-patched
     return $text.Trim()
 }
-$Patches = @('ps3recomp-tokyojungle-2026-10-17.patch', 'tj-build-fixes.patch')
+$Patches = @('ps3recomp-tokyojungle-2026-10-17.patch', 'tj-build-fixes.patch', 'lajungla-gamepads.patch', 'lajungla-trophies.patch', 'tj-savedata-atomic.patch', 'tj-trophy-popup.patch', 'tj-trophy-menu.patch', 'lajungla-language.patch')
 $PatchStamp = ($Patches | ForEach-Object {
     (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $Repo "patches\ps3recomp\$_")).Hash
 }) -join ' '
 $Recomp = Join-Path (Split-Path $Repo) 'ps3recomp'
 $PatchedMark = Join-Path $Recomp '.tj-patched'
-if ((Read-Stamp $PatchedMark) -ne $PatchStamp) {
-    if (Test-Path (Join-Path $Recomp '.git')) {
-        Say 'Atualizando o ps3recomp com os patches novos' 0.1
-        Run 'git checkout' { git -C $Recomp checkout -q -f $PinnedRecomp }
-        Run 'git clean' { git -C $Recomp clean -q -fdx }
-    } else {
-        Say 'Baixando o ps3recomp e aplicando os patches' 0.1
-        if (Test-Path $Recomp) { Remove-Item -Recurse -Force $Recomp }
-        Run 'git clone ps3recomp' { git clone -q https://github.com/sp00nznet/ps3recomp.git $Recomp }
-        Run 'git checkout' { git -C $Recomp checkout -q $PinnedRecomp }
-    }
-    foreach ($p in $Patches) {
-        Run "git apply $p" { git -C $Recomp apply --whitespace=nowarn (Join-Path $Repo "patches\ps3recomp\$p") }
-    }
-    Set-Content -LiteralPath $PatchedMark -Value $PatchStamp -Encoding ASCII
-}
+# Check the exact allowed patch prefix in an isolated reference checkout.
+# Never reset/clean a user's runtime checkout to make an update apply.
+Run 'verify and prepare runtime' { & $py (Join-Path $Repo 'scripts\build_support.py') --runtime-only }
+Set-Content -LiteralPath $PatchedMark -Value $PatchStamp -Encoding ASCII
 
 # --- 3. Decrypt (RPCS3) -------------------------------------------------------------
 $InDir = Join-Path $Repo 'input'
@@ -236,16 +244,23 @@ if ($needElf -or $needEdat) {
     }
     $elf = Join-Path $Dec 'EBOOT.elf'
     if (-not (Test-Path $elf)) { Fail 'o RPCS3 nao descriptografou o EBOOT (o .rap e deste jogo?)' }
-    if ((Get-FileHash $elf -Algorithm SHA256).Hash -ne $ElfSha) {
-        Fail 'EBOOT descriptografado diferente do esperado (versao do jogo diferente?)'
-    }
+    Assert-ExpectedElf $elf $ElfSha
     Copy-Item $elf (Join-Path $InDir 'EBOOT.ELF') -Force
     $plain = Join-Path $Dec 'tj.edat.unedat'
     if (-not (Test-Path $plain)) { Fail 'o RPCS3 nao descriptografou o tj.edat' }
     if (-not (Test-Path -LiteralPath $edatBackup)) { Copy-Item -LiteralPath $edat $edatBackup }
     Copy-Item $plain -Destination $edat -Force   # the runtime reads a plain tj.edat directly
 }
+Assert-ExpectedElf (Join-Path $InDir 'EBOOT.ELF') $ElfSha
 Copy-Item -LiteralPath (Join-Path $game.FullName 'PARAM.SFO') (Join-Path $InDir 'PARAM.SFO') -Force
+$trophy = Join-Path $game.FullName 'TROPDIR\NPWR01344_00\TROPHY.TRP'
+if (Test-Path -LiteralPath $trophy -PathType Leaf) {
+    foreach ($locale in @(@('en',1), @('es',3), @('fr',2), @('pt',17))) {
+        $catalogOut = Join-Path $game.FullName ('.lajungla\trophies\' + $locale[0])
+        Run 'prepare private trophy catalog' { & $py (Join-Path $Repo 'scripts\lajungla_trophy_catalog.py') $trophy --output $catalogOut --language $locale[1] }
+    }
+}
+
 
 # --- 4. Generate code and compile --------------------------------------------------------
 $Exe = Join-Path $Repo 'build-clang\tokyojungle.exe'
@@ -291,7 +306,18 @@ Set-Content -LiteralPath $BuiltMark -Value $BuildStamp -Encoding ASCII
 Say 'Compilando o launcher' 0.96
 $launcherSrc = Join-Path $Repo 'tools\launcher\launcher.c'
 $launcherExe = Join-Path $Work 'TokyoJungle.exe'
-Run 'launcher' { clang-cl /O2 /nologo /MT /utf-8 -D_CRT_SECURE_NO_WARNINGS $launcherSrc "/Fe:$launcherExe" "/Fo:$Work\launcher.obj" /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib }
+$launcherRc = Join-Path $Work 'launcher-icon.rc'
+$launcherRes = Join-Path $Work 'launcher-icon.res'
+('1 ICON "' + (Join-Path $Repo 'assets\community\tokyojungle.ico').Replace('\','/') + '"') | Set-Content -LiteralPath $launcherRc -Encoding ASCII
+Run 'launcher icon' { rc /nologo "/fo$launcherRes" $launcherRc }
+$launcherObj = Join-Path $Work 'launcher.obj'
+$viewerObj = Join-Path $Work 'trophy-view.obj'
+$jsonObj = Join-Path $Work 'cjson.obj'
+Run 'launcher source' { clang-cl /c /O2 /nologo /MT /utf-8 -D_CRT_SECURE_NO_WARNINGS $launcherSrc "/Fo:$launcherObj" }
+Run 'trophy viewer' { clang-cl /c /O2 /nologo /MT /utf-8 -D_CRT_SECURE_NO_WARNINGS (Join-Path $Repo 'tools\launcher\trophy_view.c') "/Fo:$viewerObj" }
+Run 'trophy JSON reader' { clang-cl /c /O2 /nologo /MT -DCJSON_HIDE_SYMBOLS (Join-Path $Repo 'third_party\cjson\cJSON.c') "/Fo:$jsonObj" }
+Run 'launcher link' { clang-cl /nologo /MT $launcherObj $viewerObj $jsonObj $launcherRes "/Fe:$launcherExe" /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib comdlg32.lib shell32.lib ole32.lib uuid.lib comctl32.lib }
+
 Pop-Location
 
 # --- 5. Assemble ---------------------------------------------------------------------------
@@ -300,6 +326,17 @@ $Engine = Join-Path $Root 'engine'
 New-Item -ItemType Directory -Force -Path (Join-Path $Engine 'input') | Out-Null
 Copy-Item $Exe $Engine -Force
 Copy-Item $ffmpeg $Engine -Force
+$contentTools = Join-Path $Root 'tools\content'
+New-Item -ItemType Directory -Force -Path $contentTools | Out-Null
+foreach ($module in @('lajungla_setup.py', 'lajungla_content.py', 'lajungla_self.py', 'lajungla_trophy_catalog.py', 'tj_prepare_content.ps1')) {
+    Copy-Item -LiteralPath (Join-Path $Repo ('scripts\' + $module)) -Destination $contentTools -Force
+}
+Copy-Item -LiteralPath (Join-Path $Repo 'third_party\recompachievements\LICENSE') -Destination (Join-Path $Engine 'RecompAchievements-LICENSE.txt') -Force
+
+# Native PlayStation/Switch pads use SDL2; keyboard/F1 and XInput fallback stay available.
+. (Join-Path $PSScriptRoot 'tj_bundle_sdl2.ps1')
+try { Install-TjSdlRuntime -CacheDirectory (Join-Path $Work 'sdl2') -Destination $Engine }
+catch { Fail "SDL2: $($_.Exception.Message)" }
 Copy-Item (Join-Path $InDir 'EBOOT.ELF'), (Join-Path $InDir 'PARAM.SFO') (Join-Path $Engine 'input') -Force
 if (-not (Test-Path (Join-Path $Engine 'controls.ini'))) { Copy-Item (Join-Path $Repo 'controls.ini') $Engine }
 $launcherDest = Join-Path $Root 'TokyoJungle.exe'
