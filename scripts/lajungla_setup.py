@@ -18,13 +18,16 @@ import tempfile
 from Crypto.Cipher import AES
 from Crypto.Hash import CMAC
 
-from lajungla_content import PackageError, install_package, safe_name, sha256_file
-from lajungla_self import SelfError, decrypt_self, rap_to_klicensee
+from lajungla_content import PackageError, install_package, safe_name, sfo_strings, sha256_file
+from lajungla_self import SelfError, UnsupportedSelf, decrypt_self, rap_to_klicensee
 from lajungla_trophy_catalog import CatalogError, prepare_catalog
 
 # Published EDAT format constant, not a user's license.
 EDAT_KEY0 = bytes.fromhex('be959ca8308defa2e5e180c63712a9ae')
-EXPECTED_ELF_SHA256 = '6d253f6429485b43b816fd6884611377626ee95db5dd9200ea58395c93a0812d'
+# NPUA80523 v1.01: the base package plus the v1.01 update package.
+EXPECTED_ELF_SHA256 = '0929cfa2730b75200553bbb9b352d182e96ff87f2488479c71159bdf3dd6ff16'
+# Recognized only to say which package is missing.
+BASE_ELF_SHA256 = '6d253f6429485b43b816fd6884611377626ee95db5dd9200ea58395c93a0812d'
 
 
 class SetupError(ValueError):
@@ -56,7 +59,10 @@ def _inventory(root):
         manifest_path = _no_links(item/'manifest.json')
         try:
             manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-            if manifest['schema'] != 1 or manifest['content_id'] != item.name:
+            storage = manifest.get('storage', manifest['content_id'])
+            if (manifest['schema'] != 1 or storage != item.name
+                    or ('update' in manifest) != (storage != manifest['content_id'])
+                    or not storage.startswith(manifest['content_id'])):
                 raise SetupError('Identidad de manifiesto incompatible')
             files = []
             names = set()
@@ -79,15 +85,23 @@ def _licenses(directory):
     directory = _no_links(directory)
     if not directory.is_dir():
         raise SetupError('La carpeta de licencias no existe')
+    # Licenses are often kept one folder per package, next to each PKG, so
+    # look below the folder too. Links are refused, never followed.
     result = []
-    for path in sorted(directory.iterdir()):
-        if path.suffix.lower() != '.rap':
-            continue
-        _no_links(path)
-        value = path.read_bytes()
-        if len(value) != 16:
-            raise SetupError(f'La licencia RAP debe tener 16 bytes: {path.name}')
-        result.append(value)
+    for current, folders, files in os.walk(directory, followlinks=False):
+        folders.sort()
+        for folder in folders:
+            _no_links(Path(current)/folder)
+        for name in sorted(files):
+            path = Path(current)/name
+            if path.suffix.lower() != '.rap':
+                continue
+            _no_links(path)
+            value = path.read_bytes()
+            if len(value) != 16:
+                raise SetupError(f'La licencia RAP debe tener 16 bytes: {path.name}')
+            if value not in result:
+                result.append(value)
     return result
 
 
@@ -122,6 +136,8 @@ def _private_rpcs3(executable, directory):
     executable = _no_links(executable)
     if not executable.is_file():
         raise SetupError('No se encontró el ejecutable oficial de RPCS3')
+    if (directory/executable.name).is_file():
+        return directory/executable.name  # already made for this preparation
     directory.mkdir()
     for source in executable.parent.iterdir():
         if source == executable or source.suffix.lower() == '.dll':
@@ -168,28 +184,128 @@ def _decrypt_edats(stage, licenses, executable, work):
         os.replace(output, path)
 
 
-def _elf(data, licenses):
+def _is_ppu_elf(result):
+    return (len(result) >= 64 and result[:6] == b'\x7fELF\x02\x02'
+            and struct.unpack_from('>H', result, 18)[0] == 21
+            and struct.unpack_from('>H', result, 52)[0] == 64)
+
+
+def _self_content_id(data):
+    """Content ID in a SELF's NPDRM control block, or None."""
+    at = data.find(b'NPD\0', 0, 0x1000)
+    if at < 0 or at + 0x40 > len(data):
+        return None
+    try:
+        cid = data[at+0x10:at+0x40].split(b'\0')[0].decode('ascii')
+        return cid if cid and safe_name(cid) and '/' not in cid else None
+    except (UnicodeError, PackageError):
+        return None
+
+
+def _elf_with_rpcs3(data, licenses, executable, work):
+    """Decrypt a SELF whose key revision the built-in reader does not carry.
+
+    Same call the main build makes. Each license is tried on its own so a
+    wrong one can only fail; nothing RPCS3 prints is forwarded.
+    """
+    cid = _self_content_id(data)
+    if cid is None or executable is None or work is None:
+        return None
+    tool = _private_rpcs3(executable, work/'rpcs3')
+    exdata = tool.parent/'dev_hdd0/home/00000001/exdata'
+    exdata.mkdir(parents=True, exist_ok=True)
+    folder = work/'self'
+    folder.mkdir(exist_ok=True)
+    source = folder/'EBOOT.BIN'
+    source.write_bytes(data)
+    outputs = [folder/'EBOOT.elf', folder/'EBOOT.BIN.elf']
+    license_file = exdata/f'{cid}.rap'
+    try:
+        for rap in licenses:
+            for output in outputs:
+                if output.exists():
+                    output.unlink()
+            license_file.write_bytes(rap)
+            try:
+                result = subprocess.run([str(tool), '--headless', '--decrypt', str(source)],
+                                        cwd=tool.parent, capture_output=True, timeout=180,
+                                        creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
+                                        check=False)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise SetupError('RPCS3 no pudo descifrar EBOOT.BIN') from exc
+            output = next((path for path in outputs if path.is_file()), None)
+            if output is not None:
+                elf = output.read_bytes()
+                if _is_ppu_elf(elf):
+                    return elf
+        return None
+    finally:
+        # The EDAT step writes the licenses it needs; leave none behind here.
+        if license_file.exists():
+            license_file.unlink()
+
+
+def _elf(data, licenses, executable=None, work=None):
+    result = None
+    unsupported = False
     for key in [None, *(rap_to_klicensee(rap) for rap in licenses)]:
         try:
-            result = decrypt_self(data, key)
+            candidate = decrypt_self(data, key)
+        except UnsupportedSelf:
+            unsupported = True
+            break
         except SelfError:
             continue
-        if (len(result) >= 64 and result[:6] == b'\x7fELF\x02\x02'
-                and struct.unpack_from('>H', result, 18)[0] == 21
-                and struct.unpack_from('>H', result, 52)[0] == 64):
-            if hashlib.sha256(result).hexdigest() != EXPECTED_ELF_SHA256:
-                raise SetupError('Versión del ELF incompatible con esta recompilación de Tokyo Jungle')
-            return result
-    raise SetupError('No se pudo obtener un ELF válido; comprueba las licencias del juego base')
+        if _is_ppu_elf(candidate):
+            result = candidate
+            break
+    if result is None and unsupported:
+        result = _elf_with_rpcs3(data, licenses, executable, work)
+    if result is None:
+        raise SetupError('No se pudo obtener un ELF válido; comprueba las licencias del juego base')
+    digest = hashlib.sha256(result).hexdigest()
+    if digest == BASE_ELF_SHA256 and digest != EXPECTED_ELF_SHA256:
+        raise SetupError('This build is for Tokyo Jungle v1.01 and the packages give v1.00: '
+                         'add the v1.01 update package (...-A0101-V0100-PE.pkg) and prepare again')
+    if digest != EXPECTED_ELF_SHA256:
+        raise SetupError('Versión del ELF incompatible con esta recompilación de Tokyo Jungle')
+    return result
 
 
 def _mount_plan(installed):
-    bases = [item for item in installed if any(name.casefold() == 'usrdir/eboot.bin' for name, _ in item[1])]
+    updates = sorted((item for item in installed if 'update' in item[2]),
+                     key=lambda item: item[2]['update']['app_ver'])
+    bases = [item for item in installed if 'update' not in item[2]
+             and any(name.casefold() == 'usrdir/eboot.bin' for name, _ in item[1])]
     if len(bases) != 1:
         raise SetupError('Se necesita exactamente un paquete base con USRDIR/EBOOT.BIN')
     base = bases[0]
     plan, occupied = [], set()
-    for item in [base, *(item for item in installed if item is not base)]:
+    for item in [base, *updates, *(item for item in installed if item is not base and item not in updates)]:
+        if item in updates:
+            # A game update lays its files over the base game's, newest last.
+            # Its EBOOT.BIN is the one this build was recompiled from; any
+            # other code in it would need recompiling too.
+            if item[2]['content_id'] != base[2]['content_id']:
+                raise SetupError(f'Update package is for another game: {item[0]}')
+            for name, source in item[1]:
+                lower = name.casefold()
+                with source.open('rb') as stream:
+                    magic = stream.read(4)
+                if lower != 'usrdir/eboot.bin' and (
+                        source.suffix.lower() in {'.dll', '.exe', '.sprx', '.prx', '.self', '.elf'}
+                        or magic in {b'SCE\0', b'\x7fELF'} or magic[:2] == b'MZ'):
+                    raise SetupError(f'Update package carries code besides EBOOT.BIN: {name}')
+                if lower == '.lajungla' or lower.startswith('.lajungla/'):
+                    raise SetupError('El paquete ocupa una ruta reservada de preparación')
+                if lower in occupied:
+                    plan[:] = [(n, s) for n, s in plan if n.casefold() != lower]
+                elif (any(p.as_posix().casefold() in occupied for p in Path(name).parents if str(p) != '.')
+                        or any(existing.startswith(lower+'/') for existing in occupied)):
+                    raise SetupError(f'Conflicto al montar contenido: {name}')
+                occupied.add(lower)
+                plan.append((name, source))
+            continue
         for name, source in item[1]:
             lower = name.casefold()
             if item is not base:
@@ -282,7 +398,16 @@ def prepare(root, packages, licenses, rpcs3, elf_output=None):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, target)
             eboot = next(source for name, source in plan if name.casefold() == 'usrdir/eboot.bin')
-            (stage/'EBOOT.ELF').write_bytes(_elf(eboot.read_bytes(), raps))
+            # Try the game's own license first: it is the one that signs tj.edat.
+            ordered = raps
+            title_edat = stage/'USRDIR'/'data'/'tj.edat'
+            if title_edat.is_file():
+                try:
+                    first = _edat_license(title_edat, raps)[1]
+                    ordered = [first, *(rap for rap in raps if rap != first)]
+                except SetupError:
+                    pass
+            (stage/'EBOOT.ELF').write_bytes(_elf(eboot.read_bytes(), ordered, rpcs3, work))
             _decrypt_edats(stage, raps, rpcs3, work)
             trophy = stage/'TROPDIR'/'NPWR01344_00'/'TROPHY.TRP'
             if trophy.exists():

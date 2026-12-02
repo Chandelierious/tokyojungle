@@ -3,12 +3,24 @@ param(
     [Parameter(Mandatory=$true)][string]$Root,
     [string[]]$Packages = @(),
     [string]$Licenses = '',
-    [string]$Rpcs3 = ''
+    [string]$Rpcs3 = '',
+    # A folder holding the base game, the v1.01 update and any DLC, each PKG
+    # with its .rap anywhere below it. Adds every PKG found to -Packages and,
+    # unless -Licenses is given, reads the licenses from the same folder.
+    [string]$PackageFolder = ''
 )
 $ErrorActionPreference = 'Stop'
 try {
     $Root = [IO.Path]::GetFullPath($Root)
     if (-not (Test-Path -LiteralPath $Root -PathType Container)) { throw 'Installation root does not exist' }
+    if ($PackageFolder) {
+        $PackageFolder = [IO.Path]::GetFullPath($PackageFolder)
+        if (-not (Test-Path -LiteralPath $PackageFolder -PathType Container)) { throw 'Package folder does not exist' }
+        $found = @(Get-ChildItem -LiteralPath $PackageFolder -Recurse -File -Filter '*.pkg' | Sort-Object FullName | ForEach-Object { $_.FullName })
+        if (-not $found) { throw 'No .pkg files found in the package folder' }
+        $Packages = @($Packages) + $found
+        if (-not $Licenses) { $Licenses = $PackageFolder }
+    }
     $ini = Join-Path $Root 'launcher.ini'
     Add-Type @'
 using System.Runtime.InteropServices;

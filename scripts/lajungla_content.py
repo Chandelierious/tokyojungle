@@ -46,6 +46,28 @@ def safe_name(name):
     return name
 
 
+def sfo_strings(data):
+    """String entries of a PARAM.SFO. Anything that is not one gives {}."""
+    result = {}
+    if len(data) < 20 or data[:4] != b'\0PSF':
+        return result
+    key_table, data_table, count = struct.unpack_from('<III', data, 8)
+    if count > 256 or 20 + count*16 > len(data):
+        return result
+    for i in range(count):
+        key_offset, kind, used, _, data_offset = struct.unpack_from('<HHIII', data, 20 + i*16)
+        key_start, value_start = key_table + key_offset, data_table + data_offset
+        key_end = data.find(b'\0', key_start)
+        if kind not in (0x0004, 0x0204) or key_end < 0 or value_start + used > len(data):
+            continue
+        try:
+            result[data[key_start:key_end].decode('ascii')] = (
+                data[value_start:value_start+used].split(b'\0')[0].decode('utf-8'))
+        except UnicodeError:
+            continue
+    return result
+
+
 class Package:
     def __init__(self, path):
         self.path = Path(path)
@@ -95,6 +117,21 @@ class Package:
         for e in self.entries:
             if any(str(p).casefold() in files for p in PurePosixPath(e.name).parents if str(p) != '.'):
                 raise PackageError(f'Un archivo ocupa una carpeta: {e.name}')
+        # A game update carries the base game's Content ID and its own
+        # EBOOT.BIN; PARAM.SFO tells the two apart (APP_VER 01.01 over VERSION
+        # 01.00). It is stored beside the base package, never in its place.
+        self.app_ver = self.version = None
+        sfo = next((e for e in self.entries if not e.directory and e.name.casefold() == 'param.sfo'), None)
+        if sfo is not None and sfo.size <= 1024*1024:
+            strings = sfo_strings(self.read(sfo))
+            self.app_ver, self.version = strings.get('APP_VER'), strings.get('VERSION')
+        self.update = ('usrdir/eboot.bin' in files and bool(self.app_ver) and bool(self.version)
+                       and self.app_ver != self.version)
+        self.storage = self.content_id
+        if self.update:
+            if not re.fullmatch(r'\d\d\.\d\d', self.app_ver):
+                raise PackageError(f'Update package has an invalid APP_VER: {self.app_ver!r}')
+            self.storage = f'{self.content_id}-A{self.app_ver.replace(".", "")}'
 
     def _bounds(self, offset, size):
         if offset < 0 or size < 0 or offset > self.data_size or size > self.data_size-offset:
@@ -126,7 +163,7 @@ def install_package(path, root, progress=None):
     digest = sha256_file(path)
     root = Path(root).resolve()
     packages = root/'packages'
-    final = packages/pkg.content_id
+    final = packages/pkg.storage
     if final.exists():
         try:
             manifest = json.loads((final/'manifest.json').read_text(encoding='utf-8'))
@@ -145,6 +182,9 @@ def install_package(path, root, progress=None):
     done = 0
     manifest = {'schema': 1, 'content_id': pkg.content_id, 'title_id': TITLE_ID,
                 'package_sha256': digest, 'files': []}
+    if pkg.update:
+        manifest['storage'] = pkg.storage
+        manifest['update'] = {'app_ver': pkg.app_ver, 'version': pkg.version}
     try:
         for e in pkg.entries:
             dest = stage/'content'/e.name

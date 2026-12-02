@@ -24,6 +24,10 @@ class SelfError(ValueError):
     pass
 
 
+class UnsupportedSelf(SelfError):
+    """A well-formed SELF this reader has no key revision for (v1.01 uses 0x1c)."""
+
+
 def rap_to_klicensee(rap):
     if len(rap) != 16:
         raise SelfError('El RAP debe contener exactamente 16 bytes')
@@ -61,7 +65,7 @@ def decrypt_self(data, klicensee=None, *, erk=ERK_16, riv=RIV_16):
         raise SelfError('No es un SELF de PS3')
     rev = unpack('>H', 8)[0]
     if rev != 0x16:
-        raise SelfError(f'Revisión SELF no compatible: {rev:#x}')
+        raise UnsupportedSelf(f'Revisión SELF no compatible: {rev:#x}')
     meta_off = 32 + unpack('>I', 12)[0]
     header_size = unpack('>Q', 16)[0]
     app, elf_off, ph_off, sh_off = unpack('>4Q', 0x28)

@@ -299,3 +299,118 @@ def test_package_cannot_replace_private_generated_metadata(inputs, tmp_path):
     with pytest.raises(setup.SetupError, match='reservada'):
         setup.prepare(root, [package], licenses, tool)
     assert not (root/'mounted').exists()
+
+
+# --- v1.01: game update packages ---------------------------------------------
+
+def make_sfo(**strings):
+    """A minimal PARAM.SFO holding only string entries."""
+    keys, values, index = b'', b'', b''
+    for key, value in sorted(strings.items()):
+        raw = value.encode() + b'\0'
+        index += struct.pack('<HHIII', len(keys), 0x0204, len(raw), len(raw), len(values))
+        keys += key.encode() + b'\0'
+        values += raw
+    key_table = 20 + len(index)
+    return b'\0PSF' + struct.pack('<IIII', 0x101, key_table, key_table + len(keys), len(strings)) + index + keys + values
+
+
+@pytest.fixture
+def versioned(tmp_path, monkeypatch):
+    base = make_pkg(tmp_path/'base.pkg', [
+        ('USRDIR/EBOOT.BIN', b'self-1.00'), ('USRDIR/data/base', b'base'),
+        ('PARAM.SFO', make_sfo(APP_VER='01.00', VERSION='01.00'))], content_id=BASE)
+    update = make_pkg(tmp_path/'update.pkg', [
+        ('USRDIR/EBOOT.BIN', b'self-1.01'), ('USRDIR/data/lang/new.bin', b'added'),
+        ('PARAM.SFO', make_sfo(APP_VER='01.01', VERSION='01.00'))], content_id=BASE)
+    licenses = tmp_path/'licenses'
+    licenses.mkdir()
+    tool = tmp_path/'tool'/'rpcs3.exe'
+    tool.parent.mkdir()
+    tool.write_bytes(b'never executed')
+    old = ELF + b'1.00'
+    new = ELF + b'1.01'
+    monkeypatch.setattr(setup, 'decrypt_self', lambda data, key=None: new if data == b'self-1.01' else old)
+    monkeypatch.setattr(setup, 'EXPECTED_ELF_SHA256', hashlib.sha256(new).hexdigest())
+    monkeypatch.setattr(setup, 'BASE_ELF_SHA256', hashlib.sha256(old).hexdigest())
+    return tmp_path/'game', base, update, licenses, tool, new
+
+
+def test_update_package_is_stored_beside_the_base_and_laid_over_it(versioned):
+    root, base, update, licenses, tool, new = versioned
+    assert setup.prepare(root, [update, base], licenses, tool)['package_count'] == 2
+    assert sorted(path.name for path in (root/'packages').iterdir()) == [BASE, BASE + '-A0101']
+    assert (root/'packages'/BASE/'content/USRDIR/EBOOT.BIN').read_bytes() == b'self-1.00'
+    mounted = root/'mounted'
+    assert (mounted/'USRDIR/EBOOT.BIN').read_bytes() == b'self-1.01'
+    assert (mounted/'EBOOT.ELF').read_bytes() == new
+    assert (mounted/'USRDIR/data/base').read_bytes() == b'base'
+    assert (mounted/'USRDIR/data/lang/new.bin').read_bytes() == b'added'
+    assert setup.sfo_strings((mounted/'PARAM.SFO').read_bytes())['APP_VER'] == '01.01'
+    assert setup.prepare(root, [], licenses, tool)['changed'] is False
+
+
+def test_base_alone_names_the_missing_update(versioned):
+    root, base, update, licenses, tool, new = versioned
+    with pytest.raises(setup.SetupError, match='v1.01 update package'):
+        setup.prepare(root, [base], licenses, tool)
+    assert not (root/'mounted').exists()
+    assert setup.prepare(root, [update], licenses, tool)['changed'] is True
+
+
+def test_update_alone_is_not_a_game(versioned):
+    root, base, update, licenses, tool, new = versioned
+    with pytest.raises(setup.SetupError, match='paquete base'):
+        setup.prepare(root, [update], licenses, tool)
+
+
+def test_update_with_extra_code_is_refused(versioned, tmp_path):
+    root, base, update, licenses, tool, new = versioned
+    bad = make_pkg(tmp_path/'bad.pkg', [
+        ('USRDIR/EBOOT.BIN', b'self-1.01'), ('USRDIR/extra.sprx', b'SCE\0module'),
+        ('PARAM.SFO', make_sfo(APP_VER='01.01', VERSION='01.00'))], content_id=BASE)
+    with pytest.raises(setup.SetupError, match='besides EBOOT.BIN'):
+        setup.prepare(root, [base, bad], licenses, tool)
+    assert not (root/'mounted').exists()
+
+
+def test_dlc_still_mounts_over_an_updated_game(versioned, tmp_path):
+    root, base, update, licenses, tool, new = versioned
+    dlc = make_pkg(tmp_path/'dlc.pkg', [('USRDIR/data/dlc/animal', b'animal'),
+                                        ('PARAM.SFO', make_sfo(VERSION='01.00'))], content_id=DLC)
+    setup.prepare(root, [base, update, dlc], licenses, tool)
+    assert (root/'mounted/USRDIR/data/dlc/animal').read_bytes() == b'animal'
+    assert (root/'mounted/USRDIR/EBOOT.BIN').read_bytes() == b'self-1.01'
+
+
+def test_unsupported_self_revision_falls_back_to_rpcs3_per_license(versioned, monkeypatch):
+    root, base, update, licenses, tool, new = versioned
+    (licenses/'sub').mkdir()
+    (licenses/'wrong.rap').write_bytes(bytes(16))
+    (licenses/'sub'/'right.rap').write_bytes(bytes(range(16)))
+    content_id = 'UP9000-NPUA80523_00-BASEFIXTURE00000'
+    data = b'SCE\0' + bytes(60) + b'NPD\0' + bytes(12) + content_id.encode() + bytes(64)
+
+    def refuse(payload, key=None):
+        raise setup.UnsupportedSelf('0x1c')
+    monkeypatch.setattr(setup, 'decrypt_self', refuse)
+    seen = []
+
+    def run(command, cwd, **kwargs):
+        rap = (Path(cwd)/'dev_hdd0/home/00000001/exdata'/f'{content_id}.rap').read_bytes()
+        seen.append(rap)
+        if rap == bytes(range(16)):
+            Path(command[-1]).with_name('EBOOT.elf').write_bytes(new)
+        return type('Done', (), {'returncode': 0})()
+    monkeypatch.setattr(setup.subprocess, 'run', run)
+    work = root/'work'
+    work.mkdir(parents=True)
+    raps = setup._licenses(licenses)
+    assert raps == [bytes(16), bytes(range(16))]  # found below the folder too
+    assert setup._elf(data, raps, tool, work) == new
+    assert seen == raps  # the wrong license is tried and produces nothing
+    assert setup._elf(data, list(reversed(raps)), tool, work) == new
+    assert seen[2:] == [bytes(range(16))]
+    assert not (work/'rpcs3/dev_hdd0/home/00000001/exdata'/f'{content_id}.rap').exists()
+    with pytest.raises(setup.SetupError, match='ELF válido'):
+        setup._elf(data, [bytes(16)], tool, work)
