@@ -2934,6 +2934,14 @@ static void tj_apply_display_aspect()
     memcpy(&bits, &value, sizeof(bits));
     for (uint32_t ea : aspect_ea) vm_write32(ea, bits);
     fprintf(stderr, "[tj-aspect] camera aspect %.4f (16:9 is 1.7778)\n", aspect);
+    /* TJ_HUD_SQUEEZE=auto: the renderer's experimental 2D un-stretch reads a
+     * number; give it the factor that restores 16:9 proportions. */
+    const char* hud = getenv("TJ_HUD_SQUEEZE");
+    if (hud && strcmp(hud, "auto") == 0 && aspect > native) {
+        char text[32];
+        snprintf(text, sizeof(text), "%.6f", native / aspect);
+        _putenv_s("TJ_HUD_SQUEEZE", text);
+    }
 }
 
 static void tj_configure_trophies()

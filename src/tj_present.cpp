@@ -1804,13 +1804,9 @@ static DWORD WINAPI tj_present_thread(LPVOID kick_event_parameter)
     const uint32_t vblank_hz = tj_vblank_cadence_hz();
     if (vblank_hz != 60)
         fprintf(stderr, "[TJ-VBLANK-HZ] experiment: %u emulated VBlanks per second "
-                        "(the game was written for 60; frame-counted logic runs at %.2fx)\n",
-                vblank_hz, (double)vblank_hz / 60.0);
+                        "(the PS3 title ran at 60)\n", vblank_hz);
     if (vblank_source_request && _stricmp(vblank_source_request, "display") == 0) {
-        if (vblank_hz != 60)
-            snprintf(vblank_source_note, sizeof(vblank_source_note),
-                     "reason=TJ_VBLANK_HZ=%u (the display source publishes 60 Hz only)", vblank_hz);
-        else if (!rsx_ok)
+        if (!rsx_ok)
             snprintf(vblank_source_note, sizeof(vblank_source_note), "reason=no_window");
         else if (!vblank_qpc_active)
             snprintf(vblank_source_note, sizeof(vblank_source_note), "reason=no_qpc");

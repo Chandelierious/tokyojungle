@@ -1,0 +1,160 @@
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index 41e789ab..d39bb88e 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -17225,6 +17225,142 @@ static u32 rsx_texture_conversion_control(u32 fmt, u32 control1,
+            ((features & RSX_CONVERT_16BIT) ? (1u << 13u) : 0u);
+ }
+ 
++/* Bounds of a VP draw's uploaded input positions (attribute 0) over its first
++ * `limit` vertices. Uploaded vertices are 16 float4 slots each (256 bytes;
++ * VP_VERT_STRIDE is defined further down). Returns the vertices sampled. */
++static u32 tj_draw_position_bounds(const D3D12DrawRecord* dr, u32 limit,
++                                   float lo[3], float hi[3])
++{
++    lo[0] = lo[1] = lo[2] = hi[0] = hi[1] = hi[2] = 0.0f;
++    if (!dr || !dr->is_vp || !s_d3d.vp_vb_mapped || !dr->vertex_count) return 0;
++    const u64 stride = 256u;
++    const u64 begin = (u64)dr->vb_byte_offset;
++    u32 count = dr->vertex_count < limit ? dr->vertex_count : limit;
++    if (begin + (u64)count * stride > (u64)MAX_VERTICES * stride) return 0;
++    const float* v = (const float*)((const u8*)s_d3d.vp_vb_mapped
++        + (u64)s_d3d.vp_parity * MAX_VERTICES * stride + begin);
++    for (u32 i = 0; i < count; ++i) {
++        for (u32 axis = 0; axis < 3u; ++axis) {
++            const float value = v[(u64)i * 64u + axis];
++            if (!i || value < lo[axis]) lo[axis] = value;
++            if (!i || value > hi[axis]) hi[axis] = value;
++        }
++    }
++    return count;
++}
++
++/* TJ_HUD_SQUEEZE=<x scale below 1> with TJ_HUD_SQUEEZE_VS=<hex vertex-program
++ * hashes, comma separated>: draws that use one of those vertex programs are
++ * scaled horizontally about the screen centre. Experimental un-stretch of the
++ * title's 2D layer on displays wider than 16:9; the hashes come from a
++ * TJ_DRAW_LIST_DUMP capture. TJ_HUD_SQUEEZE_FULL=<x0>,<x1> leaves quads whose
++ * input positions span that whole range (fades, movies, backdrops) alone. */
++static float tj_hud_squeeze(int vs_idx, const D3D12DrawRecord* dr)
++{
++    static _Thread_local int state = -1;        /* -1 unread, 0 off, 1 on */
++    static _Thread_local float scale = 1.0f, full_x0 = 0.0f, full_x1 = 0.0f;
++    static _Thread_local int has_full = 0;
++    static _Thread_local u32 hashes[32];
++    static _Thread_local u32 hash_count = 0;
++    if (state < 0) {
++        state = 0;
++        const char* request = getenv("TJ_HUD_SQUEEZE");
++        const char* list = getenv("TJ_HUD_SQUEEZE_VS");
++        const char* full = getenv("TJ_HUD_SQUEEZE_FULL");
++        const float value = request && *request ? (float)atof(request) : 0.0f;
++        if (value >= 0.25f && value < 0.999f && list && *list) {
++            while (*list && hash_count < 32u) {
++                char* end = NULL;
++                const unsigned long hash = strtoul(list, &end, 16);
++                if (end == list) break;
++                hashes[hash_count++] = (u32)hash;
++                if (*end != ',') break;
++                list = end + 1;
++            }
++            if (full && *full) {
++                char* end = NULL;
++                full_x0 = (float)strtod(full, &end);
++                if (end && *end == ',') {
++                    full_x1 = (float)strtod(end + 1, NULL);
++                    has_full = full_x1 > full_x0;
++                }
++            }
++            if (hash_count) {
++                static LONG logged = 0;
++                scale = value;
++                state = 1;
++                if (!InterlockedExchange(&logged, 1))
++                    fprintf(stderr, "[tj-hud] squeeze x%.4f for %u vertex programs%s\n",
++                            scale, hash_count, has_full ? ", full-width quads kept" : "");
++            }
++        }
++    }
++    if (state != 1 || !dr || vs_idx < 0 || vs_idx >= s_d3d.vp_vs_n) return 1.0f;
++    const u32 hash = s_d3d.vp_vs[vs_idx].hash;
++    u32 index = 0;
++    while (index < hash_count && hashes[index] != hash) ++index;
++    if (index == hash_count) return 1.0f;
++    if (has_full && dr->vertex_count <= 6u) {
++        float lo[3], hi[3];
++        const float slack = (full_x1 - full_x0) * 0.01f;
++        if (tj_draw_position_bounds(dr, 6u, lo, hi) &&
++            lo[0] <= full_x0 + slack && hi[0] >= full_x1 - slack)
++            return 1.0f;
++    }
++    return scale;
++}
++
++/* TJ_DRAW_LIST_DUMP=<n>: every n-th frame (1 = every 600th), log that frame's
++ * VP draws: vertex-program hash, target, viewport, depth and blend state,
++ * texture 0, input-position bounds and two constant banks. Diagnostic for
++ * telling the title's 2D draws from its 3D ones. At most 16 frames. */
++static void tj_draw_list_dump(u32 slot, int vs_idx, const D3D12DrawRecord* dr,
++                              const rsx_state* st)
++{
++    static int period = -1;
++    static u32 frames = 0, last_slot = 0xFFFFFFFFu, dumps = 0;
++    static int active = 0;
++    if (period < 0) {
++        const char* request = getenv("TJ_DRAW_LIST_DUMP");
++        const int n = request && *request ? atoi(request) : 0;
++        period = n == 1 ? 600 : n > 1 ? n : 0;
++    }
++    if (!period || !dr || !st) return;
++    if (last_slot != 0xFFFFFFFFu && slot <= last_slot) {
++        ++frames;
++        active = dumps < 16u && frames % (u32)period == 0u;
++        if (active)
++            fprintf(stderr, "[TJ-DRAWLIST] dump=%u frame=%u\n", ++dumps, frames);
++    }
++    last_slot = slot;
++    if (!active) return;
++    float lo[3], hi[3];
++    const u32 sampled = tj_draw_position_bounds(dr, 64u, lo, hi);
++    const u32 hash = vs_idx >= 0 && vs_idx < s_d3d.vp_vs_n ? s_d3d.vp_vs[vs_idx].hash : 0u;
++    const float* c = &st->vertex_constants[0][0];
++    const float* k = &st->vertex_constants[256][0];
++    fprintf(stderr,
++            "[TJ-DRAWLIST] d=%u slot=%u vs=%08X fp=%08X verts=%u topo=%u surf=%X disp=%d rt=%ux%u "
++            "view=%u,%u,%ux%u vscale=(%.6g,%.6g,%.6g) voff=(%.6g,%.6g,%.6g) "
++            "ztest=%d zmask=%d zfunc=%X blend=%d atest=%d tex0=%X,%ux%u "
++            "pos%u x=[%.6g,%.6g] y=[%.6g,%.6g] z=[%.6g,%.6g] "
++            "c0=[%.6g %.6g %.6g %.6g|%.6g %.6g %.6g %.6g|%.6g %.6g %.6g %.6g|%.6g %.6g %.6g %.6g] "
++            "c256=[%.6g %.6g %.6g %.6g|%.6g %.6g %.6g %.6g|%.6g %.6g %.6g %.6g|%.6g %.6g %.6g %.6g]\n",
++            dumps, slot, hash, dr->fp_addr, dr->vertex_count, dr->topology,
++            st->surface_color_offset[0], dr->rt_is_display, dr->rt_w, dr->rt_h,
++            st->viewport_x, st->viewport_y, st->viewport_w, st->viewport_h,
++            st->viewport_scale[0], st->viewport_scale[1], st->viewport_scale[2],
++            st->viewport_offset[0], st->viewport_offset[1], st->viewport_offset[2],
++            st->depth_test_enable, st->depth_mask, st->depth_func, st->blend_enable,
++            st->alpha_test_enable,
++            dr->tex[0].set ? dr->tex[0].off : 0u, dr->tex[0].w, dr->tex[0].h,
++            sampled, lo[0], hi[0], lo[1], hi[1], lo[2], hi[2],
++            c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7],
++            c[8], c[9], c[10], c[11], c[12], c[13], c[14], c[15],
++            k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7],
++            k[8], k[9], k[10], k[11], k[12], k[13], k[14], k[15]);
++}
++
+ static void vp_record_cb(u32 slot, int vs_idx, D3D12DrawRecord* dr)
+ {
+     if (!dr || slot >= MAX_DRAWS) return;
+@@ -17374,6 +17510,12 @@ static void vp_record_cb(u32 slot, int vs_idx, D3D12DrawRecord* dr)
+     vpx[4] = vpx[5] = vpx[7] = 0.0f;
+     if (vs_[2] != 0.0f) { vpx[2] = vs_[2]; vpx[6] = vo_[2]; }
+     else                { vpx[2] = 1.0f;   vpx[6] = 0.0f;   }
++    {
++        /* TJ_HUD_SQUEEZE: clip-space x scale about the centre for 2D draws. */
++        const float hud_scale = tj_hud_squeeze(vs_idx, dr);
++        if (hud_scale != 1.0f) vpx[0] = hud_scale;
++    }
++    tj_draw_list_dump(slot, vs_idx, dr, st);
+     /* HLSL packs these uints into one 16-byte cbuffer register. */
+     u32* vp_control = (u32*)(dst + (RSX_MAX_VERTEX_CONSTANTS + 2u) * 16u);
+     vp_control[0] = st->transform_branch_bits;

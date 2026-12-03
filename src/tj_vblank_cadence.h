@@ -12,9 +12,12 @@ typedef struct TjVBlankCadence {
     uint32_t rate;   /* emulated VBlanks per second */
 } TjVBlankCadence;
 
-/* TJ_VBLANK_HZ=<30..480> (experiment): emulated VBlanks per second on the QPC
- * cadence. The PS3 title was written for 60; anything it counts in frames
- * runs faster or slower by rate / 60. Unset or out of range: 60. */
+/* TJ_VBLANK_HZ=<30..480> (experiment): emulated VBlanks per second. The
+ * runtime's display VBlank source reads the same switch, so a display whose
+ * refresh is a multiple of the rate stays display-locked. The game derives
+ * its time step from the real clock (guest 0x00BCB764, v1.01), so most logic
+ * keeps its speed; anything it counts in frames does not. Unset or out of
+ * range: 60. */
 static inline uint32_t tj_vblank_cadence_parse_hz(const char* request)
 {
     if (!request || !*request) return 60;

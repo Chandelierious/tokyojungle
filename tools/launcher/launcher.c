@@ -708,12 +708,34 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
         SetEnvironmentVariableW(L"TJ_SKIP_TUTORIAL", L"1");
     /* Optional launcher.ini overrides with no control in the dialog:
      *   [video] aspect=21:9          camera aspect (default: the primary monitor in full screen)
-     *   [experiments] vblank_hz=120  emulated refresh rate; the game was written for 60 */
+     *   [experiments] vblank_hz=120  emulated refresh rate (30..480); "display" uses
+     *                                the primary monitor's current refresh rate */
     wchar_t override_value[32];
     GetPrivateProfileStringW(L"video", L"aspect", L"", override_value, 32, g_ini);
     if (override_value[0]) SetEnvironmentVariableW(L"TJ_ASPECT", override_value);
     GetPrivateProfileStringW(L"experiments", L"vblank_hz", L"", override_value, 32, g_ini);
+    if (_wcsicmp(override_value, L"display") == 0) {
+        DEVMODEW mode;
+        ZeroMemory(&mode, sizeof(mode));
+        mode.dmSize = sizeof(mode);
+        override_value[0] = 0;
+        if (EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &mode) && mode.dmDisplayFrequency > 1)
+            swprintf(override_value, 32, L"%lu", (unsigned long)mode.dmDisplayFrequency);
+    }
     if (override_value[0]) SetEnvironmentVariableW(L"TJ_VBLANK_HZ", override_value);
+    /*   [env] NAME=value             any TJ_* or LAJUNGLA_* switch, passed to the game as is */
+    {
+        static wchar_t section[8192];
+        const DWORD length = GetPrivateProfileSectionW(L"env", section, 8192, g_ini);
+        for (wchar_t* entry = section; length && *entry; entry += wcslen(entry) + 1) {
+            wchar_t* equals = wcschr(entry, L'=');
+            if (!equals || equals == entry) continue;
+            *equals = 0;
+            if (wcsncmp(entry, L"TJ_", 3) == 0 || wcsncmp(entry, L"LAJUNGLA_", 9) == 0)
+                SetEnvironmentVariableW(entry, equals + 1);
+            *equals = L'=';
+        }
+    }
 
     /* Start the game with the engine folder as working directory and wait. */
     wchar_t cmd[MAXP + 4];

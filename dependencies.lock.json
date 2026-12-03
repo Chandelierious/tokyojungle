@@ -50,6 +50,14 @@
       {
         "path": "patches/ps3recomp/tj-101-addresses.patch",
         "sha256": "fe2b5b2f946400060705811c1984a8ed5658c93c7231b728b7dbb75260166369"
+      },
+      {
+        "path": "patches/ps3recomp/tj-vblank-hz.patch",
+        "sha256": "85718b7faed466a3bc4a7702af6ee3a54d4af74a3d1d37ec95d783b2fc0f3cc6"
+      },
+      {
+        "path": "patches/ps3recomp/tj-hud-squeeze.patch",
+        "sha256": "8e2833faecea16625f5b67b805b93e520f02033b58ee1e6acbfdecea90dcc223"
       }
     ]
   },

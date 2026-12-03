@@ -179,7 +179,7 @@ function Read-Stamp($path) {
     if (-not $text) { return '' }     # old builds left an empty .tj-patched
     return $text.Trim()
 }
-$Patches = @('ps3recomp-tokyojungle-2026-10-17.patch', 'tj-build-fixes.patch', 'lajungla-gamepads.patch', 'lajungla-trophies.patch', 'tj-savedata-atomic.patch', 'tj-trophy-popup.patch', 'tj-trophy-menu.patch', 'lajungla-language.patch', 'tj-101-addresses.patch')
+$Patches = @('ps3recomp-tokyojungle-2026-10-17.patch', 'tj-build-fixes.patch', 'lajungla-gamepads.patch', 'lajungla-trophies.patch', 'tj-savedata-atomic.patch', 'tj-trophy-popup.patch', 'tj-trophy-menu.patch', 'lajungla-language.patch', 'tj-101-addresses.patch', 'tj-vblank-hz.patch', 'tj-hud-squeeze.patch')
 $PatchStamp = ($Patches | ForEach-Object {
     (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $Repo "patches\ps3recomp\$_")).Hash
 }) -join ' '
@@ -227,7 +227,7 @@ if ($needElf -or $needEdat) {
             $sevenZip = Find-7Zip
             if (-not $sevenZip) { Winget-Install '7zip.7zip' @(); $sevenZip = Find-7Zip }
             if (-not $sevenZip) { Fail 'could not extract RPCS3: install 7-Zip (https://7-zip.org) and run BUILD.bat again' }
-            Run 'extrair RPCS3 (7-Zip)' { & $sevenZip x -y "-o$dir" $archive }
+            Run 'extract RPCS3 (7-Zip)' { & $sevenZip x -y "-o$dir" $archive }
         }
         $Rpcs3 = Join-Path $dir 'rpcs3.exe'
     }
