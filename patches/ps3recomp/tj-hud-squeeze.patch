@@ -1,8 +1,8 @@
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 41e789ab..d39bb88e 100644
+index 41e789ab..0691b148 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
-@@ -17225,6 +17225,142 @@ static u32 rsx_texture_conversion_control(u32 fmt, u32 control1,
+@@ -17225,6 +17225,194 @@ static u32 rsx_texture_conversion_control(u32 fmt, u32 control1,
             ((features & RSX_CONVERT_16BIT) ? (1u << 13u) : 0u);
  }
  
@@ -30,17 +30,61 @@ index 41e789ab..d39bb88e 100644
 +    return count;
 +}
 +
-+/* TJ_HUD_SQUEEZE=<x scale below 1> with TJ_HUD_SQUEEZE_VS=<hex vertex-program
-+ * hashes, comma separated>: draws that use one of those vertex programs are
-+ * scaled horizontally about the screen centre. Experimental un-stretch of the
-+ * title's 2D layer on displays wider than 16:9; the hashes come from a
-+ * TJ_DRAW_LIST_DUMP capture. TJ_HUD_SQUEEZE_FULL=<x0>,<x1> leaves quads whose
-+ * input positions span that whole range (fades, movies, backdrops) alone. */
-+static float tj_hud_squeeze(int vs_idx, const D3D12DrawRecord* dr)
++/* FNV-1a of the vertex program actually entered: its instructions from START
++ * to the one flagged END (D3 bit 0). Unlike the slot hash this does not depend
++ * on what else sits in the resident bank, so it matches a hash computed from
++ * the programs stored in the executable. */
++static u32 tj_vp_program_hash(const rsx_state* st)
 +{
-+    static _Thread_local int state = -1;        /* -1 unread, 0 off, 1 on */
++    if (!st || st->vp_ucode_bytes < 16u) return 0;
++    u32 entry = st->transform_program_start;
++    if (entry * 16u >= st->vp_ucode_bytes) entry = 0;
++    u32 hash = 2166136261u;
++    for (u32 at = entry * 16u; at + 16u <= st->vp_ucode_bytes; at += 16u) {
++        for (u32 i = 0; i < 16u; ++i) { hash ^= st->vp_ucode[at + i]; hash *= 16777619u; }
++        if (st->vp_ucode[at + 12u] & 1u) break;
++    }
++    return hash ? hash : 1u;
++}
++
++/* Clip-space x range of a box of input positions under the title's `mtx`
++ * (vertex constants 0..3, one row per output component). 0 when w is not a
++ * positive constant over the box, i.e. the transform is a perspective one. */
++static int tj_affine_clip_x(const rsx_state* st, const float lo[3], const float hi[3],
++                            float* x0, float* x1)
++{
++    const float* row_x = st->vertex_constants[0];
++    const float* row_w = st->vertex_constants[3];
++    if (fabsf(row_w[0]) > 1e-6f || fabsf(row_w[1]) > 1e-6f || fabsf(row_w[2]) > 1e-6f ||
++        !(row_w[3] > 1e-6f))
++        return 0;
++    for (u32 corner = 0; corner < 8u; ++corner) {
++        const float x = (corner & 1u) ? hi[0] : lo[0];
++        const float y = (corner & 2u) ? hi[1] : lo[1];
++        const float z = (corner & 4u) ? hi[2] : lo[2];
++        const float clip = (row_x[0] * x + row_x[1] * y + row_x[2] * z + row_x[3]) / row_w[3];
++        if (!corner || clip < *x0) *x0 = clip;
++        if (!corner || clip > *x1) *x1 = clip;
++    }
++    return 1;
++}
++
++/* TJ_HUD_SQUEEZE=<x scale below 1>: experimental un-stretch of the title's 2D
++ * layer on displays wider than 16:9. A draw is scaled horizontally about the
++ * screen centre when its vertex program reads `mtx`, `mtx` has no perspective
++ * (w row 0,0,0,w), it targets a display buffer and it is not a quad spanning
++ * the full width (fades, movies, backdrops and full-screen passes stay).
++ *   TJ_HUD_SQUEEZE_TARGET=any  also squeeze draws into other targets
++ *   TJ_HUD_SQUEEZE_VS=<hex>,.. squeeze exactly the vertex programs with these
++ *                              program hashes instead (prog= in a
++ *                              TJ_DRAW_LIST_DUMP capture)
++ *   TJ_HUD_SQUEEZE_FULL=<x0>,<x1>  with _VS: input x range that marks a
++ *                              full-width quad of a program without `mtx` */
++static float tj_hud_squeeze(int vs_idx, const D3D12DrawRecord* dr, const rsx_state* st)
++{
++    static _Thread_local int state = -1;   /* -1 unread, 0 off, 1 automatic, 2 listed programs */
 +    static _Thread_local float scale = 1.0f, full_x0 = 0.0f, full_x1 = 0.0f;
-+    static _Thread_local int has_full = 0;
++    static _Thread_local int has_full = 0, any_target = 0;
 +    static _Thread_local u32 hashes[32];
 +    static _Thread_local u32 hash_count = 0;
 +    if (state < 0) {
@@ -48,9 +92,10 @@ index 41e789ab..d39bb88e 100644
 +        const char* request = getenv("TJ_HUD_SQUEEZE");
 +        const char* list = getenv("TJ_HUD_SQUEEZE_VS");
 +        const char* full = getenv("TJ_HUD_SQUEEZE_FULL");
++        const char* target = getenv("TJ_HUD_SQUEEZE_TARGET");
 +        const float value = request && *request ? (float)atof(request) : 0.0f;
-+        if (value >= 0.25f && value < 0.999f && list && *list) {
-+            while (*list && hash_count < 32u) {
++        if (value >= 0.25f && value < 0.999f) {
++            while (list && *list && hash_count < 32u) {
 +                char* end = NULL;
 +                const unsigned long hash = strtoul(list, &end, 16);
 +                if (end == list) break;
@@ -66,37 +111,47 @@ index 41e789ab..d39bb88e 100644
 +                    has_full = full_x1 > full_x0;
 +                }
 +            }
-+            if (hash_count) {
-+                static LONG logged = 0;
-+                scale = value;
-+                state = 1;
-+                if (!InterlockedExchange(&logged, 1))
-+                    fprintf(stderr, "[tj-hud] squeeze x%.4f for %u vertex programs%s\n",
-+                            scale, hash_count, has_full ? ", full-width quads kept" : "");
-+            }
++            any_target = target && strcmp(target, "any") == 0;
++            scale = value;
++            state = hash_count ? 2 : 1;
++            static LONG logged = 0;
++            if (!InterlockedExchange(&logged, 1))
++                fprintf(stderr, "[tj-hud] 2D squeeze x%.4f, %s, target=%s\n", scale,
++                        state == 2 ? "listed vertex programs" : "automatic",
++                        any_target ? "any" : "display");
 +        }
 +    }
-+    if (state != 1 || !dr || vs_idx < 0 || vs_idx >= s_d3d.vp_vs_n) return 1.0f;
-+    const u32 hash = s_d3d.vp_vs[vs_idx].hash;
-+    u32 index = 0;
-+    while (index < hash_count && hashes[index] != hash) ++index;
-+    if (index == hash_count) return 1.0f;
-+    if (has_full && dr->vertex_count <= 6u) {
-+        float lo[3], hi[3];
-+        const float slack = (full_x1 - full_x0) * 0.01f;
-+        if (tj_draw_position_bounds(dr, 6u, lo, hi) &&
-+            lo[0] <= full_x0 + slack && hi[0] >= full_x1 - slack)
-+            return 1.0f;
++    if (state <= 0 || !dr || !st || !dr->is_vp || vs_idx < 0 || vs_idx >= s_d3d.vp_vs_n)
++        return 1.0f;
++    if (!any_target && !dr->rt_is_display) return 1.0f;
++    const int reads_mtx = s_d3d.vp_vs[vs_idx].uses_c03;
++    if (state == 2) {
++        const u32 hash = tj_vp_program_hash(st);
++        u32 index = 0;
++        while (index < hash_count && hashes[index] != hash) ++index;
++        if (index == hash_count) return 1.0f;
++    } else if (!reads_mtx) {
++        return 1.0f;
++    }
++    float lo[3] = {0.0f, 0.0f, 0.0f}, hi[3] = {0.0f, 0.0f, 0.0f}, x0 = 0.0f, x1 = 0.0f;
++    const int small = dr->vertex_count <= 6u && tj_draw_position_bounds(dr, 6u, lo, hi) != 0u;
++    if (reads_mtx) {
++        /* Perspective transforms are the 3D scene: never squeezed. */
++        if (!tj_affine_clip_x(st, lo, hi, &x0, &x1)) return 1.0f;
++        if (small && x0 <= -0.97f && x1 >= 0.97f) return 1.0f;
++    } else if (small && has_full) {
++        const float slack = (full_x1 - full_x0) * 0.015f;
++        if (lo[0] <= full_x0 + slack && hi[0] >= full_x1 - slack) return 1.0f;
 +    }
 +    return scale;
 +}
 +
 +/* TJ_DRAW_LIST_DUMP=<n>: every n-th frame (1 = every 600th), log that frame's
-+ * VP draws: vertex-program hash, target, viewport, depth and blend state,
-+ * texture 0, input-position bounds and two constant banks. Diagnostic for
-+ * telling the title's 2D draws from its 3D ones. At most 16 frames. */
++ * VP draws: vertex-program hashes, target, viewport, depth and blend state,
++ * texture 0, input-position bounds, `mtx` and the squeeze applied. Diagnostic
++ * for telling the title's 2D draws from its 3D ones. At most 16 frames. */
 +static void tj_draw_list_dump(u32 slot, int vs_idx, const D3D12DrawRecord* dr,
-+                              const rsx_state* st)
++                              const rsx_state* st, float squeeze)
 +{
 +    static int period = -1;
 +    static u32 frames = 0, last_slot = 0xFFFFFFFFu, dumps = 0;
@@ -117,44 +172,41 @@ index 41e789ab..d39bb88e 100644
 +    if (!active) return;
 +    float lo[3], hi[3];
 +    const u32 sampled = tj_draw_position_bounds(dr, 64u, lo, hi);
-+    const u32 hash = vs_idx >= 0 && vs_idx < s_d3d.vp_vs_n ? s_d3d.vp_vs[vs_idx].hash : 0u;
++    const int known = vs_idx >= 0 && vs_idx < s_d3d.vp_vs_n;
 +    const float* c = &st->vertex_constants[0][0];
-+    const float* k = &st->vertex_constants[256][0];
 +    fprintf(stderr,
-+            "[TJ-DRAWLIST] d=%u slot=%u vs=%08X fp=%08X verts=%u topo=%u surf=%X disp=%d rt=%ux%u "
-+            "view=%u,%u,%ux%u vscale=(%.6g,%.6g,%.6g) voff=(%.6g,%.6g,%.6g) "
-+            "ztest=%d zmask=%d zfunc=%X blend=%d atest=%d tex0=%X,%ux%u "
++            "[TJ-DRAWLIST] d=%u slot=%u prog=%08X vs=%08X mtx=%d fp=%08X verts=%u topo=%u "
++            "surf=%X disp=%d rt=%ux%u view=%u,%u,%ux%u vscale=(%.6g,%.6g,%.6g) voff=(%.6g,%.6g,%.6g) "
++            "ztest=%d zmask=%d zfunc=%X blend=%d atest=%d tex0=%X,%ux%u sq=%.4f "
 +            "pos%u x=[%.6g,%.6g] y=[%.6g,%.6g] z=[%.6g,%.6g] "
-+            "c0=[%.6g %.6g %.6g %.6g|%.6g %.6g %.6g %.6g|%.6g %.6g %.6g %.6g|%.6g %.6g %.6g %.6g] "
-+            "c256=[%.6g %.6g %.6g %.6g|%.6g %.6g %.6g %.6g|%.6g %.6g %.6g %.6g|%.6g %.6g %.6g %.6g]\n",
-+            dumps, slot, hash, dr->fp_addr, dr->vertex_count, dr->topology,
++            "c0=[%.6g %.6g %.6g %.6g|%.6g %.6g %.6g %.6g|%.6g %.6g %.6g %.6g|%.6g %.6g %.6g %.6g]\n",
++            dumps, slot, tj_vp_program_hash(st), known ? s_d3d.vp_vs[vs_idx].hash : 0u,
++            known ? s_d3d.vp_vs[vs_idx].uses_c03 : -1, dr->fp_addr, dr->vertex_count, dr->topology,
 +            st->surface_color_offset[0], dr->rt_is_display, dr->rt_w, dr->rt_h,
 +            st->viewport_x, st->viewport_y, st->viewport_w, st->viewport_h,
 +            st->viewport_scale[0], st->viewport_scale[1], st->viewport_scale[2],
 +            st->viewport_offset[0], st->viewport_offset[1], st->viewport_offset[2],
 +            st->depth_test_enable, st->depth_mask, st->depth_func, st->blend_enable,
 +            st->alpha_test_enable,
-+            dr->tex[0].set ? dr->tex[0].off : 0u, dr->tex[0].w, dr->tex[0].h,
++            dr->tex[0].set ? dr->tex[0].off : 0u, dr->tex[0].w, dr->tex[0].h, squeeze,
 +            sampled, lo[0], hi[0], lo[1], hi[1], lo[2], hi[2],
 +            c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7],
-+            c[8], c[9], c[10], c[11], c[12], c[13], c[14], c[15],
-+            k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7],
-+            k[8], k[9], k[10], k[11], k[12], k[13], k[14], k[15]);
++            c[8], c[9], c[10], c[11], c[12], c[13], c[14], c[15]);
 +}
 +
  static void vp_record_cb(u32 slot, int vs_idx, D3D12DrawRecord* dr)
  {
      if (!dr || slot >= MAX_DRAWS) return;
-@@ -17374,6 +17510,12 @@ static void vp_record_cb(u32 slot, int vs_idx, D3D12DrawRecord* dr)
+@@ -17374,6 +17562,12 @@ static void vp_record_cb(u32 slot, int vs_idx, D3D12DrawRecord* dr)
      vpx[4] = vpx[5] = vpx[7] = 0.0f;
      if (vs_[2] != 0.0f) { vpx[2] = vs_[2]; vpx[6] = vo_[2]; }
      else                { vpx[2] = 1.0f;   vpx[6] = 0.0f;   }
 +    {
 +        /* TJ_HUD_SQUEEZE: clip-space x scale about the centre for 2D draws. */
-+        const float hud_scale = tj_hud_squeeze(vs_idx, dr);
++        const float hud_scale = tj_hud_squeeze(vs_idx, dr, st);
 +        if (hud_scale != 1.0f) vpx[0] = hud_scale;
++        tj_draw_list_dump(slot, vs_idx, dr, st, hud_scale);
 +    }
-+    tj_draw_list_dump(slot, vs_idx, dr, st);
      /* HLSL packs these uints into one 16-byte cbuffer register. */
      u32* vp_control = (u32*)(dst + (RSX_MAX_VERTEX_CONSTANTS + 2u) * 16u);
      vp_control[0] = st->transform_branch_bits;

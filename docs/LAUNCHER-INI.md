@@ -14,10 +14,21 @@ below are read from the same file but have no control yet. Add them by hand.
 
 - `TJ_DRAW_LIST_DUMP=<n>`: every n-th frame (1 means every 600th), up to 16
   times, write that frame's draw list to `logs\stderr.log` as `[TJ-DRAWLIST]`
-  lines: vertex-program hash, target, viewport, depth and blend state, texture,
-  bounds of the input positions and two constant banks.
-- `TJ_HUD_SQUEEZE=<x scale or auto>`, `TJ_HUD_SQUEEZE_VS=<hex hashes>`,
-  `TJ_HUD_SQUEEZE_FULL=<x0>,<x1>`: scale the draws of the listed vertex
-  programs horizontally about the screen centre (experimental un-stretch of
-  the 2D layer). `auto` uses 16:9 divided by the camera aspect. Quads whose
-  input positions span the whole `x0..x1` range are left alone.
+  lines: vertex-program hashes, target, viewport, depth and blend state,
+  texture, bounds of the input positions, the `mtx` constants and the squeeze
+  applied. `prog=` is a hash of the vertex program itself and can be matched
+  against the 75 vertex programs stored in the executable.
+- `TJ_HUD_SQUEEZE=<x scale or auto>`: experimental un-stretch of the 2D layer.
+  A draw is scaled horizontally about the screen centre when its vertex
+  program reads `mtx` (constants 0..3), `mtx` has no perspective, the draw
+  targets a display buffer and it is not a quad spanning the full width.
+  `auto` uses 16:9 divided by the camera aspect.
+  - `TJ_HUD_SQUEEZE_TARGET=any`: also squeeze draws into other targets.
+  - `TJ_HUD_SQUEEZE_VS=<hex>,...`: squeeze exactly the vertex programs with
+    these `prog=` hashes instead of using the automatic rule.
+  - `TJ_HUD_SQUEEZE_FULL=<x0>,<x1>`: with `_VS`, the input x range that marks
+    a full-width quad of a program without `mtx`.
+
+Known limits of the squeeze: scissor rectangles are not adjusted, and 2D
+elements the game positions from 3D points (markers over world objects) move
+toward the centre with everything else.
