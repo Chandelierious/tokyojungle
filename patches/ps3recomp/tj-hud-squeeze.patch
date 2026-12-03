@@ -1,8 +1,8 @@
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 41e789ab..0691b148 100644
+index 41e789ab..5551a1da 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
-@@ -17225,6 +17225,194 @@ static u32 rsx_texture_conversion_control(u32 fmt, u32 control1,
+@@ -17225,6 +17225,215 @@ static u32 rsx_texture_conversion_control(u32 fmt, u32 control1,
             ((features & RSX_CONVERT_16BIT) ? (1u << 13u) : 0u);
  }
  
@@ -75,6 +75,8 @@ index 41e789ab..0691b148 100644
 + * (w row 0,0,0,w), it targets a display buffer and it is not a quad spanning
 + * the full width (fades, movies, backdrops and full-screen passes stay).
 + *   TJ_HUD_SQUEEZE_TARGET=any  also squeeze draws into other targets
++ *   TJ_HUD_SQUEEZE_TARGET=<hex>,..  squeeze only draws into these colour
++ *                              targets (surf= in a TJ_DRAW_LIST_DUMP capture)
 + *   TJ_HUD_SQUEEZE_VS=<hex>,.. squeeze exactly the vertex programs with these
 + *                              program hashes instead (prog= in a
 + *                              TJ_DRAW_LIST_DUMP capture)
@@ -87,6 +89,8 @@ index 41e789ab..0691b148 100644
 +    static _Thread_local int has_full = 0, any_target = 0;
 +    static _Thread_local u32 hashes[32];
 +    static _Thread_local u32 hash_count = 0;
++    static _Thread_local u32 targets[8];
++    static _Thread_local u32 target_count = 0;
 +    if (state < 0) {
 +        state = 0;
 +        const char* request = getenv("TJ_HUD_SQUEEZE");
@@ -112,18 +116,34 @@ index 41e789ab..0691b148 100644
 +                }
 +            }
 +            any_target = target && strcmp(target, "any") == 0;
++            if (target && *target && !any_target && strcmp(target, "display") != 0) {
++                while (*target && target_count < 8u) {
++                    char* end = NULL;
++                    const unsigned long offset = strtoul(target, &end, 16);
++                    if (end == target) break;
++                    targets[target_count++] = (u32)offset;
++                    if (*end != ',') break;
++                    target = end + 1;
++                }
++            }
 +            scale = value;
 +            state = hash_count ? 2 : 1;
 +            static LONG logged = 0;
 +            if (!InterlockedExchange(&logged, 1))
 +                fprintf(stderr, "[tj-hud] 2D squeeze x%.4f, %s, target=%s\n", scale,
 +                        state == 2 ? "listed vertex programs" : "automatic",
-+                        any_target ? "any" : "display");
++                        any_target ? "any" : target_count ? "listed" : "display");
 +        }
 +    }
 +    if (state <= 0 || !dr || !st || !dr->is_vp || vs_idx < 0 || vs_idx >= s_d3d.vp_vs_n)
 +        return 1.0f;
-+    if (!any_target && !dr->rt_is_display) return 1.0f;
++    if (target_count) {
++        u32 index = 0;
++        while (index < target_count && targets[index] != st->surface_color_offset[0]) ++index;
++        if (index == target_count) return 1.0f;
++    } else if (!any_target && !dr->rt_is_display) {
++        return 1.0f;
++    }
 +    const int reads_mtx = s_d3d.vp_vs[vs_idx].uses_c03;
 +    if (state == 2) {
 +        const u32 hash = tj_vp_program_hash(st);
@@ -176,7 +196,7 @@ index 41e789ab..0691b148 100644
 +    const float* c = &st->vertex_constants[0][0];
 +    fprintf(stderr,
 +            "[TJ-DRAWLIST] d=%u slot=%u prog=%08X vs=%08X mtx=%d fp=%08X verts=%u topo=%u "
-+            "surf=%X disp=%d rt=%ux%u view=%u,%u,%ux%u vscale=(%.6g,%.6g,%.6g) voff=(%.6g,%.6g,%.6g) "
++            "surf=%X disp=%d rt=%ux%u view=%u,%u,%ux%u scis=%u,%u,%ux%u vscale=(%.6g,%.6g,%.6g) voff=(%.6g,%.6g,%.6g) "
 +            "ztest=%d zmask=%d zfunc=%X blend=%d atest=%d tex0=%X,%ux%u sq=%.4f "
 +            "pos%u x=[%.6g,%.6g] y=[%.6g,%.6g] z=[%.6g,%.6g] "
 +            "c0=[%.6g %.6g %.6g %.6g|%.6g %.6g %.6g %.6g|%.6g %.6g %.6g %.6g|%.6g %.6g %.6g %.6g]\n",
@@ -184,6 +204,7 @@ index 41e789ab..0691b148 100644
 +            known ? s_d3d.vp_vs[vs_idx].uses_c03 : -1, dr->fp_addr, dr->vertex_count, dr->topology,
 +            st->surface_color_offset[0], dr->rt_is_display, dr->rt_w, dr->rt_h,
 +            st->viewport_x, st->viewport_y, st->viewport_w, st->viewport_h,
++            st->scissor_x, st->scissor_y, st->scissor_w, st->scissor_h,
 +            st->viewport_scale[0], st->viewport_scale[1], st->viewport_scale[2],
 +            st->viewport_offset[0], st->viewport_offset[1], st->viewport_offset[2],
 +            st->depth_test_enable, st->depth_mask, st->depth_func, st->blend_enable,
@@ -197,7 +218,7 @@ index 41e789ab..0691b148 100644
  static void vp_record_cb(u32 slot, int vs_idx, D3D12DrawRecord* dr)
  {
      if (!dr || slot >= MAX_DRAWS) return;
-@@ -17374,6 +17562,12 @@ static void vp_record_cb(u32 slot, int vs_idx, D3D12DrawRecord* dr)
+@@ -17374,6 +17583,12 @@ static void vp_record_cb(u32 slot, int vs_idx, D3D12DrawRecord* dr)
      vpx[4] = vpx[5] = vpx[7] = 0.0f;
      if (vs_[2] != 0.0f) { vpx[2] = vs_[2]; vpx[6] = vo_[2]; }
      else                { vpx[2] = 1.0f;   vpx[6] = 0.0f;   }

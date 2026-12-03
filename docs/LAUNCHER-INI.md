@@ -24,6 +24,8 @@ below are read from the same file but have no control yet. Add them by hand.
   targets a display buffer and it is not a quad spanning the full width.
   `auto` uses 16:9 divided by the camera aspect.
   - `TJ_HUD_SQUEEZE_TARGET=any`: also squeeze draws into other targets.
+  - `TJ_HUD_SQUEEZE_TARGET=<hex>,...`: squeeze only draws into these colour
+    targets (`surf=` in a capture).
   - `TJ_HUD_SQUEEZE_VS=<hex>,...`: squeeze exactly the vertex programs with
     these `prog=` hashes instead of using the automatic rule.
   - `TJ_HUD_SQUEEZE_FULL=<x0>,<x1>`: with `_VS`, the input x range that marks
