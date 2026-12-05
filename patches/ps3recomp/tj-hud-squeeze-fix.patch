@@ -1,0 +1,20 @@
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index 5551a1da..1498ae1c 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -17373,12 +17373,12 @@ static float tj_hud_squeeze(int vs_idx, const D3D12DrawRecord* dr, const rsx_sta
+         return 1.0f;
+     }
+     float lo[3] = {0.0f, 0.0f, 0.0f}, hi[3] = {0.0f, 0.0f, 0.0f}, x0 = 0.0f, x1 = 0.0f;
+-    const int small = dr->vertex_count <= 6u && tj_draw_position_bounds(dr, 6u, lo, hi) != 0u;
++    const int few_vertices = dr->vertex_count <= 6u && tj_draw_position_bounds(dr, 6u, lo, hi) != 0u;
+     if (reads_mtx) {
+         /* Perspective transforms are the 3D scene: never squeezed. */
+         if (!tj_affine_clip_x(st, lo, hi, &x0, &x1)) return 1.0f;
+-        if (small && x0 <= -0.97f && x1 >= 0.97f) return 1.0f;
+-    } else if (small && has_full) {
++        if (few_vertices && x0 <= -0.97f && x1 >= 0.97f) return 1.0f;
++    } else if (few_vertices && has_full) {
+         const float slack = (full_x1 - full_x0) * 0.015f;
+         if (lo[0] <= full_x0 + slack && hi[0] >= full_x1 - slack) return 1.0f;
+     }

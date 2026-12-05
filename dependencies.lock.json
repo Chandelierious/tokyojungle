@@ -58,6 +58,10 @@
       {
         "path": "patches/ps3recomp/tj-hud-squeeze.patch",
         "sha256": "5997c3548744b6cf28bb7492a427ed53c0d12823318f6101c49289d6d6b70773"
+      },
+      {
+        "path": "patches/ps3recomp/tj-hud-squeeze-fix.patch",
+        "sha256": "c8c5aca40d8d51c39377b7ab3e58a5f8a9ddd9ef41f9a22b3f0d56597a930386"
       }
     ]
   },
